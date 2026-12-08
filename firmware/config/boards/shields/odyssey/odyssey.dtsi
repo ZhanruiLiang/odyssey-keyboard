@@ -1,0 +1,135 @@
+/*
+ * How the keys are wired to the controller. Both halves use the same pins; firmware/CROSSCHECK.md has the
+ * full wiring.
+ *
+ *   Rows 0 to 4 are the rows of keys from the number row down. Row 5 is the lower thumb row, row 6 the upper.
+ *   Columns 0 to 6 run from the outer column to the inner one. The right half's are 7 to 13.
+ *   A thumb key shares the column of some other keys: T3 column 5, T2 and U2 column 4, N and U3 column 3.
+ */
+
+#include <dt-bindings/zmk/matrix_transform.h>
+#include <physical_layouts.dtsi>
+
+/ {
+    chosen {
+        zmk,kscan = &kscan0;
+        zmk,physical-layout = &physical_layout0;
+    };
+
+    default_transform: keymap_transform_0 {
+        compatible = "zmk,matrix-transform";
+        columns = <14>;
+        rows = <7>;
+        // RC(row, column) of each key, in the order of the keymap
+        map = <
+            RC(0,0) RC(0,1) RC(0,2) RC(0,3) RC(0,4) RC(0,5) RC(0,6)   RC(0,13) RC(0,12) RC(0,11) RC(0,10) RC(0,9) RC(0,8) RC(0,7)
+            RC(1,0) RC(1,1) RC(1,2) RC(1,3) RC(1,4) RC(1,5) RC(1,6)   RC(1,13) RC(1,12) RC(1,11) RC(1,10) RC(1,9) RC(1,8) RC(1,7)
+            RC(2,0) RC(2,1) RC(2,2) RC(2,3) RC(2,4) RC(2,5) RC(2,6)   RC(2,13) RC(2,12) RC(2,11) RC(2,10) RC(2,9) RC(2,8) RC(2,7)
+            RC(3,0) RC(3,1) RC(3,2) RC(3,3) RC(3,4) RC(3,5)   RC(3,12) RC(3,11) RC(3,10) RC(3,9) RC(3,8) RC(3,7)
+            RC(4,0) RC(4,1) RC(4,2) RC(4,3) RC(4,4)   RC(4,11) RC(4,10) RC(4,9) RC(4,8) RC(4,7)
+            RC(6,4) RC(6,3)   RC(6,10) RC(6,11)
+            RC(5,5) RC(5,4) RC(5,3)   RC(5,10) RC(5,11) RC(5,12)
+        >;
+    };
+
+    // the picture of the keyboard in ZMK Studio; 100 = the width of one key
+    physical_layout0: physical_layout_0 {
+        compatible = "zmk,physical-layout";
+        display-name = "Odyssey";
+        transform = <&default_transform>;
+        keys  //                     w   h    x    y  rot rx ry
+          = <&key_physical_attrs 100 100    0    0 0 0 0>
+          , <&key_physical_attrs 100 100  100    0 0 0 0>
+          , <&key_physical_attrs 100 100  200    0 0 0 0>
+          , <&key_physical_attrs 100 100  300    0 0 0 0>
+          , <&key_physical_attrs 100 100  400    0 0 0 0>
+          , <&key_physical_attrs 100 100  500    0 0 0 0>
+          , <&key_physical_attrs 100 100  600    0 0 0 0>
+          , <&key_physical_attrs 100 100 1100    0 0 0 0>
+          , <&key_physical_attrs 100 100 1200    0 0 0 0>
+          , <&key_physical_attrs 100 100 1300    0 0 0 0>
+          , <&key_physical_attrs 100 100 1400    0 0 0 0>
+          , <&key_physical_attrs 100 100 1500    0 0 0 0>
+          , <&key_physical_attrs 100 100 1600    0 0 0 0>
+          , <&key_physical_attrs 100 100 1700    0 0 0 0>
+          , <&key_physical_attrs 100 100    0  100 0 0 0>
+          , <&key_physical_attrs 100 100  100  100 0 0 0>
+          , <&key_physical_attrs 100 100  200  100 0 0 0>
+          , <&key_physical_attrs 100 100  300  100 0 0 0>
+          , <&key_physical_attrs 100 100  400  100 0 0 0>
+          , <&key_physical_attrs 100 100  500  100 0 0 0>
+          , <&key_physical_attrs 100 100  600  100 0 0 0>
+          , <&key_physical_attrs 100 100 1100  100 0 0 0>
+          , <&key_physical_attrs 100 100 1200  100 0 0 0>
+          , <&key_physical_attrs 100 100 1300  100 0 0 0>
+          , <&key_physical_attrs 100 100 1400  100 0 0 0>
+          , <&key_physical_attrs 100 100 1500  100 0 0 0>
+          , <&key_physical_attrs 100 100 1600  100 0 0 0>
+          , <&key_physical_attrs 100 100 1700  100 0 0 0>
+          , <&key_physical_attrs 100 100    0  200 0 0 0>
+          , <&key_physical_attrs 100 100  100  200 0 0 0>
+          , <&key_physical_attrs 100 100  200  200 0 0 0>
+          , <&key_physical_attrs 100 100  300  200 0 0 0>
+          , <&key_physical_attrs 100 100  400  200 0 0 0>
+          , <&key_physical_attrs 100 100  500  200 0 0 0>
+          , <&key_physical_attrs 100 100  600  200 0 0 0>
+          , <&key_physical_attrs 100 100 1100  200 0 0 0>
+          , <&key_physical_attrs 100 100 1200  200 0 0 0>
+          , <&key_physical_attrs 100 100 1300  200 0 0 0>
+          , <&key_physical_attrs 100 100 1400  200 0 0 0>
+          , <&key_physical_attrs 100 100 1500  200 0 0 0>
+          , <&key_physical_attrs 100 100 1600  200 0 0 0>
+          , <&key_physical_attrs 100 100 1700  200 0 0 0>
+          , <&key_physical_attrs 100 100    0  300 0 0 0>
+          , <&key_physical_attrs 100 100  100  300 0 0 0>
+          , <&key_physical_attrs 100 100  200  300 0 0 0>
+          , <&key_physical_attrs 100 100  300  300 0 0 0>
+          , <&key_physical_attrs 100 100  400  300 0 0 0>
+          , <&key_physical_attrs 100 100  500  300 0 0 0>
+          , <&key_physical_attrs 100 100 1200  300 0 0 0>
+          , <&key_physical_attrs 100 100 1300  300 0 0 0>
+          , <&key_physical_attrs 100 100 1400  300 0 0 0>
+          , <&key_physical_attrs 100 100 1500  300 0 0 0>
+          , <&key_physical_attrs 100 100 1600  300 0 0 0>
+          , <&key_physical_attrs 100 100 1700  300 0 0 0>
+          , <&key_physical_attrs 100 100    0  400 0 0 0>
+          , <&key_physical_attrs 100 100  100  400 0 0 0>
+          , <&key_physical_attrs 100 100  200  400 0 0 0>
+          , <&key_physical_attrs 100 100  300  400 0 0 0>
+          , <&key_physical_attrs 100 100  400  400 0 0 0>
+          , <&key_physical_attrs 100 100 1300  400 0 0 0>
+          , <&key_physical_attrs 100 100 1400  400 0 0 0>
+          , <&key_physical_attrs 100 100 1500  400 0 0 0>
+          , <&key_physical_attrs 100 100 1600  400 0 0 0>
+          , <&key_physical_attrs 100 100 1700  400 0 0 0>
+          , <&key_physical_attrs 100 100  625  375 0 0 0>
+          , <&key_physical_attrs 100 100  725  375 0 0 0>
+          , <&key_physical_attrs 100 100  975  375 0 0 0>
+          , <&key_physical_attrs 100 100 1075  375 0 0 0>
+          , <&key_physical_attrs 100 125  500  500 0 0 0>
+          , <&key_physical_attrs 100 125  600  500 0 0 0>
+          , <&key_physical_attrs 100 125  700  500 0 0 0>
+          , <&key_physical_attrs 100 125 1000  500 0 0 0>
+          , <&key_physical_attrs 100 125 1100  500 0 0 0>
+          , <&key_physical_attrs 100 125 1200  500 0 0 0>
+          ;
+    };
+
+    kscan0: kscan {
+        compatible = "zmk,kscan-gpio-matrix";
+        wakeup-source;
+        diode-direction = "row2col";
+
+        // each comment: nice!nano pin (pad), chip pin, line on the boards, connector pin on the controller
+        // board
+        row-gpios
+            = <&pro_micro 21 GPIO_ACTIVE_HIGH>  // row 0: D21 (pad 20) P0.31 ROW_0, J3 pin 12, r0
+            , <&pro_micro 9  GPIO_ACTIVE_HIGH>  // row 1: D9  (pad 12) P1.06 ROW_1, J3 pin 11, r1
+            , <&pro_micro 8  GPIO_ACTIVE_HIGH>  // row 2: D8  (pad 11) P1.04 ROW_2, J3 pin 10, r2
+            , <&pro_micro 7  GPIO_ACTIVE_HIGH>  // row 3: D7  (pad 10) P0.11 ROW_3, J3 pin 9,  r3
+            , <&pro_micro 6  GPIO_ACTIVE_HIGH>  // row 4: D6  (pad 9)  P1.00 ROW_4, J3 pin 8,  r4
+            , <&pro_micro 5  GPIO_ACTIVE_HIGH>  // row 5: D5  (pad 8)  P0.24 ROW_5, J5 pin 7,  thumb T row
+            , <&pro_micro 4  GPIO_ACTIVE_HIGH>  // row 6: D4  (pad 7)  P0.22 ROW_6, J5 pin 6,  thumb U row
+            ;
+    };
+};

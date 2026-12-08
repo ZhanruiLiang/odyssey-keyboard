@@ -1,0 +1,9 @@
+/*
+ * Turns the display's picture upside down. Must come after odyssey_oled, which sets the two properties removed here:
+ * -DSHIELD="odyssey_left odyssey_oled odyssey_oled_flip"
+ */
+
+&oled {
+    /delete-property/ segment-remap;
+    /delete-property/ com-invdir;
+};

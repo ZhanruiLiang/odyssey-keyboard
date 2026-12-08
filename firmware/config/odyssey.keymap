@@ -1,0 +1,98 @@
+/*
+ * The default Odyssey keymap, for its 74 keys.
+ *
+ * Each layer below is drawn as the keyboard looks from above: the left half, a gap, the right half.
+ *   lines 1 to 5   the key well, number row first. Both halves start / end at the outer (little finger) column.
+ *   line 6         upper thumb row: the two keys furthest from you
+ *   line 7         lower thumb row: the three keys nearest you
+ *
+ * To change a key, replace its binding and keep the number of bindings the same.
+ *   &kp X     press the key X       key names: https://zmk.dev/docs/keymaps/list-of-keycodes
+ *   &mo X     layer X while held
+ *   &tog X    turn layer X on or off
+ *   &trans    the same as the layer below
+ *   &none     nothing
+ */
+
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/bt.h>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/rgb.h>
+
+// layer numbers, in the order of the layers below
+#define BASE   0
+#define KEYPAD 1
+#define FN     2
+#define MOD    3
+
+/ {
+    behaviors {
+        #include "version.dtsi" // mac_ver, written by the build
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+
+        /* Base: the normal typing layer. */
+        base_layer {
+            display-name = "Base";
+            bindings = <
+                &kp EQUAL &kp N1    &kp N2   &kp N3   &kp N4    &kp N5    &tog KEYPAD     &mo MOD   &kp N6    &kp N7    &kp N8    &kp N9   &kp N0   &kp MINUS
+                &kp TAB   &kp Q     &kp W    &kp E    &kp R     &kp T     &none           &none     &kp Y     &kp U     &kp I     &kp O    &kp P    &kp BSLH
+                &kp ESC   &kp A     &kp S    &kp D    &kp F     &kp G     &none           &none     &kp H     &kp J     &kp K     &kp L    &kp SEMI &kp SQT
+                &kp LSHFT &kp Z     &kp X    &kp C    &kp V     &kp B                               &kp N     &kp M     &kp COMMA &kp DOT  &kp FSLH &kp RSHFT
+                &mo FN    &kp GRAVE &kp CAPS &kp LEFT &kp RIGHT                                               &kp UP    &kp DOWN  &kp LBKT &kp RBKT &mo FN
+                                                                &kp LCTRL &kp LALT        &kp LGUI  &kp RCTRL
+                                                      &kp BSPC  &kp DEL   &kp HOME        &kp PG_UP &kp ENTER &kp SPACE
+            >;
+        };
+
+        /* Keypad: a number pad under the right hand. Tap the top inner key of the left half to turn it on or off. */
+        keypad_layer {
+            display-name = "Kp";
+            bindings = <
+                &trans &trans &trans &trans &trans &trans &trans     &trans &trans &kp KP_NUM &kp KP_EQUAL &kp KP_DIVIDE &kp KP_MULTIPLY &trans
+                &trans &trans &trans &trans &trans &trans &trans     &trans &trans &kp KP_N7  &kp KP_N8    &kp KP_N9     &kp KP_MINUS    &trans
+                &trans &trans &trans &trans &trans &trans &trans     &trans &trans &kp KP_N4  &kp KP_N5    &kp KP_N6     &kp KP_PLUS     &trans
+                &trans &trans &trans &trans &trans &trans                   &trans &kp KP_N1  &kp KP_N2    &kp KP_N3     &kp KP_ENTER    &trans
+                &trans &trans &trans &trans &trans                                 &trans     &trans       &kp KP_DOT    &trans          &trans
+                                                   &trans &trans     &trans &trans
+                                            &trans &trans &trans     &trans &trans &kp KP_N0
+            >;
+        };
+
+        /* Fn: F1 to F12 on the number row. Hold the bottom outer key of either half. */
+        fn_layer {
+            display-name = "Fn";
+            bindings = <
+                &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &kp F6 &trans     &trans &kp F7 &kp F8 &kp F9 &kp F10 &kp F11 &kp F12
+                &trans &trans &trans &trans &trans &trans &trans     &trans &trans &trans &trans &trans  &trans  &trans
+                &trans &trans &trans &trans &trans &trans &trans     &trans &trans &trans &trans &trans  &trans  &trans
+                &trans &trans &trans &trans &trans &trans                   &trans &trans &trans &trans  &trans  &trans
+                &trans &trans &trans &trans &trans                                 &trans &trans &trans  &trans  &trans
+                                                   &trans &trans     &trans &trans
+                                            &trans &trans &none      &none  &trans &trans
+            >;
+        };
+
+        /*
+         * Mod: keyboard settings. Hold the top inner key of the right half.
+         * BT_SEL 0..4 pick one of five Bluetooth computers, BT_CLR forgets the current one.
+         * bootloader restarts the half you press it on, ready to flash. mac_ver types the firmware version.
+         * studio_unlock lets ZMK Studio edit the keymap. rgb_ug = lighting: on/off (TOG), next effect (EFF),
+         * brightness up/down (BRI/BRD).
+         */
+        mod_layer {
+            display-name = "Mod";
+            bindings = <
+                &none          &bt BT_SEL 0 &bt BT_SEL 1 &bt BT_SEL 2 &bt BT_SEL 3 &bt BT_SEL 4 &none           &trans      &none           &none           &none           &none &none &none
+                &none          &none        &none        &none        &none        &none        &bootloader     &bootloader &none           &none           &none           &none &none &none
+                &studio_unlock &none        &none        &none        &none        &none        &none           &none       &none           &none           &none           &none &none &none
+                &none          &none        &none        &none        &mac_ver     &none                                    &none           &none           &none           &none &none &none
+                &none          &none        &none        &none        &none                                                                 &rgb_ug RGB_BRI &rgb_ug RGB_BRD &none &none &none
+                                                                                   &none        &none           &bt BT_CLR  &none
+                                                                      &none        &none        &none           &none       &rgb_ug RGB_EFF &rgb_ug RGB_TOG
+            >;
+        };
+    };
+};

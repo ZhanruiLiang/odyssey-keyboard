@@ -1,0 +1,9 @@
+line-length = 88
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I"]
+
+[lint.per-file-ignores]
+# the stages run as one script (case/generator/generator.py), so a stage uses names from earlier ones
+"case/generator/stages/*" = ["F821", "E402", "E501", "E701", "E702", "E731", "I001"]

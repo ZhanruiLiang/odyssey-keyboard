@@ -1,0 +1,5 @@
+file_format: "1"
+id: odyssey_oled_flip
+name: Odyssey OLED flip
+type: shield
+requires: [pro_micro]

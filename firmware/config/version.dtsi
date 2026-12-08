@@ -1,0 +1,7 @@
+#define VERSION_MACRO
+mac_ver: mac_ver {
+compatible = "zmk,behavior-macro";
+label = "mac_ver";
+#binding-cells = <0>;
+bindings = <&kp N2>, <&kp N0>, <&kp N2>, <&kp N6>, <&kp N1>, <&kp N2>, <&kp N0>, <&kp N6>, <&kp MINUS>, <&kp H>, <&kp E>, <&kp A>, <&kp D>, <&kp MINUS>, <&kp MINUS>, <&kp O>, <&kp D>, <&kp Y>, <&kp S>, <&kp S>, <&kp E>, <&kp Y>, <&kp RET>;
+};

@@ -1,0 +1,23 @@
+# The firmware files that GitHub builds (.github/workflows/firmware.yml). odyssey_oled is for a half with a
+# display.
+---
+include:
+  - board: nice_nano//zmk
+    shield: odyssey_left
+    snippet: studio-rpc-usb-uart
+    cmake-args: -DCONFIG_ZMK_STUDIO=y
+    artifact-name: odyssey_left
+  - board: nice_nano//zmk
+    shield: odyssey_right
+    artifact-name: odyssey_right
+  - board: nice_nano//zmk
+    shield: settings_reset
+    artifact-name: odyssey_settings_reset
+  - board: nice_nano//zmk
+    shield: odyssey_left odyssey_oled
+    snippet: studio-rpc-usb-uart
+    cmake-args: -DCONFIG_ZMK_STUDIO=y
+    artifact-name: odyssey_left_oled
+  - board: nice_nano//zmk
+    shield: odyssey_right odyssey_oled
+    artifact-name: odyssey_right_oled

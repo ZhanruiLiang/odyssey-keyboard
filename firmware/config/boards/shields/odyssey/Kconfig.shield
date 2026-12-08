@@ -1,0 +1,13 @@
+config SHIELD_ODYSSEY_LEFT
+    def_bool $(shields_list_contains,odyssey_left)
+
+config SHIELD_ODYSSEY_RIGHT
+    def_bool $(shields_list_contains,odyssey_right)
+
+# a half with a display: -DSHIELD="odyssey_left odyssey_oled"
+config SHIELD_ODYSSEY_OLED
+    def_bool $(shields_list_contains,odyssey_oled)
+
+# its picture upside down: -DSHIELD="odyssey_left odyssey_oled odyssey_oled_flip"
+config SHIELD_ODYSSEY_OLED_FLIP
+    def_bool $(shields_list_contains,odyssey_oled_flip)

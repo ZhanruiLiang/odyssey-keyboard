@@ -1,0 +1,12 @@
+file_format: "1"
+id: odyssey
+name: Odyssey
+type: shield
+requires: [pro_micro]
+features:
+  - keys
+  - underglow
+  - studio
+siblings:
+  - odyssey_left
+  - odyssey_right

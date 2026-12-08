@@ -1,0 +1,795 @@
+"""Stage 06: the palm rest's surface, the height of the whole rim, and the height of the outline.
+
+The palm rest is a low hill of three soft slopes. They fall from its highest point, the apex, which
+is near the main thumb key:
+  ridge    the line at x = APEX_X, from the apex down to the front. Behind the apex it is level.
+  pinky    the slope on the little finger's side of the ridge
+  inner    the slope on the other side
+The palm rolls down at its front and sides. Where the edge of the thumb opening stands higher than
+the palm, that extra height fades out toward the front.
+
+The deck is the surface around the thumb keys: the higher of shelf and palm, blended. The thumbs
+have no raised lip; the edge of their opening is level with the deck.
+
+The rim is the edge of the main well and the thumb opening together. It takes the height of the lip
+(stage 05) along the main well and of the deck along the thumbs. Where the two openings face each
+other, it dips to the level of the keys.
+
+The flank is the strip of the top beside the thumbs. It is one straight slope that runs out into the
+palm.
+
+Last, the left and right sides are raised by RIM_LIFT, and the shelf is tilted up to match.
+
+The fill is the part of the palm in front of the thumbs. The rules above all meet there, and adding
+them up would make it bumpy. So it is instead the smoothest surface that joins what is around it.
+
+Takes:    the outline (04); the openings; the lip rings, the shelf and the palm's peak (05).
+Provides: rim_points, rim_z, rim_tree  the rim: points every rim_step, heights, search tree
+          on_main_edge                 which of them are on the main well's own edge
+          main_segments                the segments of the main well's ring, with its front corners
+                                       lifted onto the palm
+          outline_points, outline_z    points along the outline, and the top's height there
+          palm_height(x, y)            the palm's height
+          SHELF_PLANE                  the shelf's plane, now with the tilt of the raised sides
+          CREST_Y                      y of the palm's crest: the palm is in front of it
+          fill_region                  plan of the inner front
+          c6_back_corner_x             x of the inner back corner of c6r0
+          soft_min, soft_minimum       a minimum with a rounded crease: by width / by height
+          smoothstep                   helper
+"""
+
+from scipy.interpolate import BSpline, CubicHermiteSpline
+from scipy.optimize import brentq
+
+# ---- the palm triangle: heights in mm, angles in degrees
+APEX_X = peak_x + setting('PALM_DX', -9.5)  # the apex: x,
+CREST_Y = peak_y  # y,
+APEX_Z = setting('PALM_ZA', 30.0)  # and height
+CREST_ROUND = setting('PALM_CRW', 8)  # length of the round where the level crest starts to fall
+RIDGE_CROWN = setting('PALM_CROWN', 0.5)  # how much the ridge bulges halfway down
+FRONT_PINKY_Z = setting('PALM_ZLOW', 11.5)  # height near the front pinky corner
+RIDGE_FRONT_Z = setting('PALM_ZFT', 18.0)  # height at the front end of the ridge
+INNER_FALL = np.tan(np.radians(setting('PALM_IN', 10)))
+PINKY_BACK_Z = setting('PALM_ZB0', 27.4)  # the line across the palm's back, on the pinky side: its height at the start,
+KNEE_X = setting('PALM_XK', -30)  # the x where it gets steeper,
+KNEE_ROUND = setting('PALM_KRW', 15)  # the length of the round there,
+BACK_RISE = np.tan(np.radians(setting('PALM_SXB', 1.5)))  # and its slope before that
+RIDGE_ROUND = setting('PRW', 20)
+EDGE_ROLL_WIDTH = setting('PROLLW', 12)  # how far the palm's edges roll down, and over what width
+EDGE_ROLL_DROP = setting('PROLLD', 3)
+# the extra height in front of the thumbs: how steeply it fades, and the round where it ends
+EXCESS_FALL = np.tan(np.radians(setting('PTSL', 4.5)))
+EXCESS_ROUND = setting('PTK', 2.0)
+MIN_THUMB_EDGE = setting('DECKMIN', 1.5)  # least height of the thumbs' edge above their plates
+
+# Heights are given 3 mm inside the front and the pinky side.
+anchor_x, anchor_y = pinky_side_x + 3, palm_front_y + 3
+palm_depth = CREST_Y - anchor_y
+anchor_z = FRONT_PINKY_Z + EDGE_ROLL_DROP * (1 - 3 / EDGE_ROLL_WIDTH) ** 2  # without the roll at the edge
+well_front_x = min(p[0] for p, *_ in main_corners if p[1] < CREST_Y + 2 and p[0] < APEX_X)
+# slope of that line after KNEE_X
+knee_rise = (APEX_Z - (PINKY_BACK_Z + BACK_RISE * (KNEE_X - well_front_x))) / (APEX_X - KNEE_X)
+front_rise = (RIDGE_FRONT_Z - anchor_z) / (APEX_X - anchor_x)
+
+
+# ---------------------------------------------------------------- helpers
+def smoothstep(t):
+    """A smooth curve from 0 to 1 for t from 0 to 1, flat at both ends."""
+    return t * t * (3 - 2 * t)
+
+
+def soft_min(a, b, width):
+    """Minimum of a and b, rounded where they differ by less than width."""
+    overlap = np.maximum(width - np.abs(a - b), 0) / width
+    return np.minimum(a, b) - overlap * overlap * width / 4
+
+
+def soft_minimum(a, b, height):
+    """The smaller of a and b, with a smooth change from one to the other."""
+    return a - hinge(a - b, height / 2)
+
+
+# ---------------------------------------------------------------- palm and deck
+def palm_triangle(x, y):
+    """Height of the palm's hill alone: the three slopes, without the rules at its edges."""
+    x = np.asarray(x, float)
+    # 0 at the crest, 1 at the front
+    forward = hinge(CREST_Y - np.asarray(y, float), CREST_ROUND / 2) / palm_depth
+    crown = RIDGE_CROWN * 4 * forward * (1 - forward)
+    back_line = (
+        PINKY_BACK_Z
+        + BACK_RISE * (x - well_front_x)
+        + (knee_rise - BACK_RISE) * hinge(x - KNEE_X, KNEE_ROUND / 2)
+    )
+    front_line = anchor_z + (RIDGE_FRONT_Z - anchor_z) * (x - anchor_x) / (APEX_X - anchor_x)
+    pinky = back_line + (front_line - back_line) * forward + crown
+    inner = APEX_Z + (RIDGE_FRONT_Z - APEX_Z) * forward + crown - INNER_FALL * (x - APEX_X)
+    round_height = RIDGE_ROUND * (0.5 * (knee_rise + front_rise) + INNER_FALL)
+    return soft_minimum(pinky, inner, round_height)
+
+
+def thumb_rim_excess(x, y):
+    """How much the palm is raised in front of the thumbs, to meet the edge of their opening."""
+    q = front_rim
+    excess = front_rim_z - palm_triangle(q[:, 0], q[:, 1])
+    raised = np.full(len(x), -1e9)
+    chunk = 4000
+    for i in range(0, len(x), chunk):
+        near = slice(i, i + chunk)
+        distance = np.hypot(x[near, None] - q[None, :, 0], y[near, None] - q[None, :, 1])
+        raised[near] = (excess[None, :] - EXCESS_FALL * distance).max(1)
+    return hinge(raised, EXCESS_ROUND / 2)
+
+
+def edge_roll(x, y):
+    """How far the palm rolls down at its front and sides."""
+    distance = shapely.distance(case_outline.exterior, shapely.points(x, y))
+    t = np.clip(1 - distance / EDGE_ROLL_WIDTH, 0, 1)
+    fade = smoothstep(np.clip((CREST_Y - y) / 6.0, 0, 1))
+    return EDGE_ROLL_DROP * t * t * fade
+
+
+def fill_edge_roll(x, y):
+    """The same for the fill."""
+    g = np.clip((flank_front_y - np.asarray(y, float)) / FILL_ROLL_FADE, 0, 1)
+    return edge_roll(x, y) * g * g * (3 - 2 * g)
+
+
+def palm_height(x, y, plain=False):
+    """The palm's height. plain: without the flank and the fill."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    shape = np.shape(x * y)
+    x, y = np.broadcast_to(x, shape).ravel(), np.broadcast_to(y, shape).ravel()
+    roll_drop = edge_roll(x, y)
+    z = palm_triangle(x, y) + thumb_rim_excess(x, y) - roll_drop
+    if not plain:
+        z = flank(np.c_[x, y], z)
+        share = fill_share(x, y)
+        k = share > 0
+        if k.any():
+            fill = fill_spline.ev(y[k], x[k]) - fill_edge_roll(x[k], y[k])
+            z[k] = z[k] + share[k] * (fill - z[k])
+    return z.reshape(shape)
+
+
+def deck(x, y):
+    """The height of the surface around the thumbs: the higher of shelf and palm, blended."""
+    a, b = shelf(x, y), palm_triangle(x, y)
+    top = np.maximum(a, b)
+    return top + DECK_BLEND * np.log(
+        np.exp((a - top) / DECK_BLEND) + np.exp((b - top) / DECK_BLEND)
+    )
+
+
+# ---------------------------------------------------------------- the thumbs' edge
+def thumb_plate(points):
+    """Height of the nearest thumb key's plate."""
+    return np.array([plate_z(nearest(THUMB_KEYS, p), p) for p in points])
+
+
+def thumb_cap_limit(points):
+    """The highest the edge may be beside the thumbs' keycaps."""
+    plates = []
+    for p in points:
+        beside = [
+            key
+            for key in THUMB_KEYS
+            if CAP_OUTLINES[key['id']].distance(Point(p)) < BESIDE_DISTANCE
+        ]
+        plates.append(min(plate_z(key, p) for key in beside or [nearest(THUMB_KEYS, p)]))
+    return np.array(plates) + CAP_SKIRT - DECK_SKIRT_GAP
+
+
+def thumb_edge_height(points):
+    z = deck(points[:, 0], points[:, 1])
+    return np.minimum(np.maximum(z, thumb_plate(points) + MIN_THUMB_EDGE), thumb_cap_limit(points))
+
+
+# ---------------------------------------------------------------- the main well's lip
+def lifted_onto_palm(p, z):
+    """A corner's height, raised to the palm if it is in front of the little finger's columns."""
+    in_front_of_pinky = p[1] < CREST_Y + 2 and p[0] < KNEE_X
+    return max(z, float(palm_triangle(*p))) if in_front_of_pinky else z
+
+
+main_lip_points, main_lip_z, main_lip_segment, main_segments, _ = build_ring(
+    main_opening, True, change_corner=lifted_onto_palm
+)
+check_segments(main_segments, True)
+
+# The rules of stage 05 would make c6's inner lip rise in stairs and meet the back lip in a peak.
+# Instead its height is one smooth curve, as close to those rules as it can be. Its meeting with the
+# back lip is rounded.
+C6_KNOT_SPACING = setting('C6ZKNOT', 20.0)  # spacing of the curve's knots
+C6_CORNER_ROUND = setting('C6ZRND', 3.5)  # depth of the round at the back corner
+
+
+def fit_fair_curve(s, z, slope0, slope1):
+    """A smooth curve (cubic spline) through the points' ends and near the rest, with these slopes.
+    """
+    length = s[-1]
+    spans = max(int(round(length / C6_KNOT_SPACING)), 1)
+    knots = np.r_[[0.0] * 4, np.linspace(0, length, spans + 1)[1:-1], [length] * 4]
+    basis = BSpline.design_matrix(s, knots, 3).toarray()
+    n = basis.shape[1]
+    unit_vectors = np.eye(n)
+    conditions = ((0.0, 0), (0.0, 1), (length, 0), (length, 1))  # (position, derivative)
+    constraints = np.array(
+        [
+            [BSpline(knots, unit_vectors[i], 3)(position, nu) for i in range(n)]
+            for position, nu in conditions
+        ]
+    )
+    system = np.block([[2 * basis.T @ basis, constraints.T], [constraints, np.zeros((4, 4))]])
+    target = np.r_[2 * basis.T @ z, z[0], slope0, z[-1], slope1]
+    return BSpline(knots, np.linalg.solve(system, target)[:n], 3)
+
+
+def cubic_soft_min(a, b, width):
+    overlap = np.maximum(width - np.abs(a - b), 0) / width
+    return np.minimum(a, b) - overlap**3 * width / 6
+
+
+def fair_c6_lip(heights):
+    """The main lip's heights, with the smooth curve along c6."""
+    z = heights.copy()
+    # travelled: distance along the lip of each of its points
+    travelled = np.r_[0, np.cumsum(np.linalg.norm(np.diff(main_lip_points, axis=0), axis=1))]
+    n_segments = len(main_segments)
+    # the run: c6's inner segments; before and behind it, the front and the back lip
+    run = [j for j, s in enumerate(main_segments) if 6 in s['own'] and s['normal'][0] > 0.3]
+    before, behind = (run[0] - 1) % n_segments, (run[-1] + 1) % n_segments
+
+    def point_range(segment):
+        indices = np.nonzero(main_lip_segment == segment)[0]
+        return int(indices[0]), int(indices[-1])
+
+    front_start, _ = point_range(before)
+    start, _ = point_range(run[0])
+    _, end = point_range(run[-1])
+    back_start, back_end = point_range(behind)
+    if not front_start < start < end < back_start < back_end:
+        sys.exit('C6 FAIR RIM: c6 run wraps the ring start')
+
+    # start from the heights that the rules give for the opening as it was, at the nearest points
+    rule_points, rule_z, *_ = build_hull_ring(change_corner=lifted_onto_palm)
+    changed = slice(front_start, back_end + 1)
+    z[changed] = rule_z[cKDTree(rule_points).query(main_lip_points[changed])[1]]
+
+    # a smooth curve along the run, which leaves it at both ends as steep as the run did
+    one_mm = int(1.0 / LIP_SAMPLING)
+    s, run_z = travelled[start : end + 1] - travelled[start], z[start : end + 1]
+    length = s[-1]
+    slope0 = float(np.median(np.gradient(run_z[:one_mm], s[:one_mm])))
+    slope1 = float(np.median(np.gradient(run_z[-one_mm:], s[-one_mm:])))
+    curve = fit_fair_curve(s, run_z, slope0, slope1)
+
+    # extend the curve past the corner, and the back lip the other way, to round where they cross
+    ring_s = travelled[start : back_end + 1]
+    t = ring_s - travelled[start]
+    end_z, end_slope = float(curve(length)), float(curve(length, 1))
+    inner_line = np.where(
+        t <= length, curve(np.minimum(t, length)), end_z + end_slope * (t - length)
+    )
+    back_s = travelled[back_start]
+    corner = slice(back_start, back_start + one_mm)
+    back_slope = float(np.median(np.gradient(z[corner], travelled[corner])))
+    back_line = np.where(
+        ring_s < back_s, z[back_start] + back_slope * (ring_s - back_s), z[start : back_end + 1]
+    )
+    # the round ends where the lines are far enough apart
+    parted = np.nonzero((ring_s > back_s) & (inner_line - back_line > C6_CORNER_ROUND))[0]
+    if not len(parted):
+        sys.exit('C6 FAIR RIM: back corner round does not end on the back edge')
+    count = int(parted[0])
+    faired = slice(start, start + count)
+    old = z[faired].copy()
+    shelf_z = shelf(main_lip_points[faired, 0], main_lip_points[faired, 1])
+    new = cubic_soft_min(inner_line, back_line, C6_CORNER_ROUND)[:count]
+    new = np.minimum(new, np.maximum(shelf_z, old))  # not above the shelf, unless it was before
+    z[faired] = new
+    return z
+
+
+main_lip_z = fair_c6_lip(main_lip_z)
+
+
+# ---------------------------------------------------------------- the rim of the joined opening
+# The two openings are now one. Near where they join, the heights of the main lip and of the deck
+# blend, depending on how far a point is from each opening.
+JOIN_FADE = setting('JFADE', 12.0)
+
+
+def points_along(line):
+    n = int(np.ceil(line.length / LIP_SAMPLING))
+    points = shapely.line_interpolate_point(line, np.arange(n) * line.length / n)
+    return shapely.get_coordinates(points), line.length / n
+
+
+rim_points, rim_step = points_along(joined_opening.exterior)
+rim_tree = cKDTree(rim_points)
+ring_points = shapely.points(rim_points[:, 0], rim_points[:, 1])
+on_main_edge = shapely.distance(main_opening.exterior, ring_points) < 0.02
+on_thumb_edge = ~on_main_edge & (shapely.distance(thumb_opening.exterior, ring_points) < 0.02)
+on_new_edge = ~on_main_edge & ~on_thumb_edge
+to_hull, to_well = shapely.distance(thumb_hull_opening, ring_points), shapely.distance(
+    main_opening, ring_points
+)
+thumb_share = smoothstep(np.clip(0.5 + (to_well - to_hull) / (2 * JOIN_FADE), 0, 1))
+blended = (thumb_share > 0) & (thumb_share < 1)
+
+
+def main_rim_heights(thumb_z):
+    """The main lip's height, extended to the thumbs' edges: from the nearest main lip point, it
+    follows the tilt of the nearest main key, but stays below the deck.
+    """
+    z = main_lip_z[cKDTree(main_lip_points).query(rim_points)[1]]
+    nearest_main = np.nonzero(on_main_edge)[0][
+        cKDTree(rim_points[on_main_edge]).query(rim_points)[1]
+    ]
+    off_edge = np.nonzero(~on_main_edge & (thumb_share < 1))[0]
+    main_keys = [KEY[i] for i in MAIN_IDS]
+    for j in off_edge:
+        key, foot = nearest(main_keys, rim_points[j]), nearest_main[j]
+        z[j] = plate_z(key, rim_points[j]) + (z[foot] - plate_z(key, rim_points[foot]))
+    limit = np.where(thumb_share[off_edge] > 0, thumb_z[off_edge], np.inf)
+    z[off_edge] = np.minimum(z[off_edge], limit)
+    return z
+
+
+thumb_z = np.zeros(len(rim_points))
+thumb_z[thumb_share > 0] = thumb_edge_height(rim_points[thumb_share > 0])
+main_z = main_rim_heights(thumb_z)
+rim_z_by_rule = main_z + thumb_share * (thumb_z - main_z)
+# the least height of the thumbs' edge, blended the same way
+floor_z = thumb_plate(rim_points[blended]) + MIN_THUMB_EDGE
+rim_z_by_rule[blended] += thumb_share[blended] * np.maximum(floor_z - rim_z_by_rule[blended], 0)
+
+# ---------------------------------------------------------------- the rim between the openings
+# Where the two openings are less than DIP_HOLD apart, the rim dips to the level of the keys. At
+# both ends of the dip, a ramp leads back up.
+DIP_HOLD = setting('JHOLD', 15.0)
+DIP_RAMP = setting('JRAMP', 8.0)  # length of the ramp
+DIP_RAMP_ROUND = setting('JRND', 0.25)  # share of the ramp that is rounded, at each end
+
+
+def ramp_down(t):
+    """Goes from 1 at t = 0 to 0 at t = 1, with rounded ends."""
+    t = np.clip(t, 0, 1)
+    c = 1.0 / (2 * DIP_RAMP_ROUND * (1 - DIP_RAMP_ROUND))
+    straight = (t - DIP_RAMP_ROUND / 2) / (1 - DIP_RAMP_ROUND)
+    return 1 - np.where(
+        t < DIP_RAMP_ROUND,
+        c * t * t,
+        np.where(t > 1 - DIP_RAMP_ROUND, 1 - c * (1 - t) ** 2, straight),
+    )
+
+
+def key_plane(points):
+    """The level of the keys around a point, plus MIN_THUMB_EDGE.
+
+    That is the average plate of the near main keys, or of the near thumb keys: the lower one close
+    to the keys, the higher one farther away.
+    """
+    xy = shapely.points(points[:, 0], points[:, 1])
+    distance = np.array([shapely.distance(CAP_OUTLINES[key['id']], xy) for key in KEYS])
+    # an edge may be this far off and still be next to the key
+    distance = np.maximum(distance - MERGE_TOLERANCE, 0)
+    plates = np.array([plate_z(key, points.T) for key in KEYS])
+    weight = (1 + distance) ** -setting('JPOW', 4.0)
+
+    def group(mask):
+        mean = (weight[mask] * plates[mask]).sum(0) / weight[mask].sum(0)
+        return mean, distance[mask].min(0)
+
+    is_thumb = np.array([key['id'] in THUMB_IDS for key in KEYS])
+    main_plane, to_main = group(~is_thumb)
+    thumb_plane, to_thumbs = group(is_thumb)
+    main_lower = main_plane < thumb_plane
+    lower = np.where(main_lower, main_plane, thumb_plane)
+    higher = np.where(main_lower, thumb_plane, main_plane)
+    to_lower = np.where(main_lower, to_main, to_thumbs)
+    u = np.clip((to_lower - setting('JNEAR', 4.5)) / setting('JBL', 6.0), 0, 1)
+    return lower + smoothstep(u) * (higher - lower) + MIN_THUMB_EDGE
+
+
+def carry_dip_onto_ramps(dip, dip_share):
+    """On the ramps, use the dip of the nearest point that dips fully. Changes the dip in place."""
+    n = len(rim_points)
+    held = np.nonzero(dip_share >= 1)[0]
+    ramp = np.nonzero((dip_share > 0) & (dip_share < 1))[0]
+    if len(held) and len(ramp):
+        k = np.searchsorted(held, ramp) % len(held)
+        after, before = held[k], held[k - 1]
+        is_after_nearer = (after - ramp) % n < (ramp - before) % n
+        dip[ramp] = dip[np.where(is_after_nearer, after, before)]
+
+
+dip_share = ramp_down((np.maximum(to_well, to_hull) - DIP_HOLD) / DIP_RAMP)
+dipped = dip_share > 0
+dip = np.zeros(len(rim_points))
+dip[dipped] = rim_z_by_rule[dipped] - key_plane(rim_points[dipped])
+carry_dip_onto_ramps(dip, dip_share)
+rim_z_by_rule[dipped] -= dip_share[dipped] * dip[dipped]
+
+# the thumbs' edge that faces the palm, for thumb_rim_excess
+faces_palm = (on_thumb_edge | on_new_edge) & (rim_points[:, 1] < -28)
+front_rim, front_rim_z = rim_points[faces_palm][::10], rim_z_by_rule[faces_palm][::10]
+
+# ---------------------------------------------------------------- the thumb flank
+# The flank starts at the back of the thumbs, at the shelf's height or a little below the keycaps.
+# It falls forward as steeply as it can without going below the least height of the edge. It can
+# only raise the surface, and that raise fades out in front of the thumbs and inside their opening.
+FLANK_ROUND = setting('FLK', 1.0)  # round where the flank rises above the surface around it
+FLANK_CAP_GAP = setting('FLANKM', 0.3)
+FLANK_FADE_FRONT = setting('FLANKF', 30.0)
+FLANK_FADE_INSIDE = setting('FLANKX', 12.0)
+FLANK_FADE_START = setting('FLTR', 0.25)  # share of FLANK_FADE_FRONT in which the fade begins
+# the thumbs' outer edge: p @ thumb_side_normal
+outer_edge = float(max(np.asarray(thumb_opening.exterior.coords) @ thumb_side_normal))
+edge_points = rim_points[(rim_points @ thumb_side_normal > outer_edge - 1.0) & ~on_main_edge]
+flank_front_y, flank_back_y = edge_points[:, 1].min(), edge_points[:, 1].max()
+edge_cap_limit = thumb_cap_limit(edge_points)
+edge_floor = thumb_plate(edge_points) + MIN_THUMB_EDGE
+back_cap_limit = float(edge_cap_limit[np.argmax(edge_points[:, 1])])
+back_shelf_z = shelf(
+    (outer_edge - flank_back_y * thumb_side_normal[1]) / thumb_side_normal[0], flank_back_y
+)
+flank_top = setting('FLZT', min(float(back_shelf_z), back_cap_limit - FLANK_CAP_GAP))
+
+
+def steepest_flank():
+    forward = flank_back_y - edge_points[:, 1]
+    k = forward > 1.0
+    return float(np.min((flank_top - edge_floor[k] - FLANK_ROUND / 2) / forward[k]))
+
+
+flank_slope = setting('FLG', steepest_flank())
+
+
+def flank_height(y):
+    return flank_top + flank_slope * (np.asarray(y, float) - flank_back_y)
+
+
+def front_fade(distance):
+    """How much of the flank is left at a distance in front of the thumbs, from 1 down to 0.
+
+    Not a smoothstep: that starts slowly, and the flank would stick out where the palm already
+    falls.
+    """
+    s = np.clip(distance / FLANK_FADE_FRONT, 0, 1)
+    u = np.where(s < FLANK_FADE_START, s * s / (2 * FLANK_FADE_START), s - FLANK_FADE_START / 2) / (
+        1 - FLANK_FADE_START / 2
+    )
+    return (1 - u) ** 2
+
+
+def flank(points, z):
+    """Heights at some points, raised to the flank where it is higher."""
+    points, z = np.atleast_2d(points), np.asarray(z, float)
+    outward = np.clip(
+        (points @ thumb_side_normal - (outer_edge - 1.0 - FLANK_FADE_INSIDE)) / FLANK_FADE_INSIDE,
+        0,
+        1,
+    )
+    weight = smoothstep(outward) * front_fade(flank_front_y - points[:, 1])
+    return z + weight * hinge(flank_height(points[:, 1]) - z, FLANK_ROUND / 2)
+
+
+rim_z = flank(rim_points, rim_z_by_rule)
+
+
+# ---------------------------------------------------------------- the inner front: the fill
+# The fill is solved on a grid. Around it, heights are fixed to those of the palm. Inside the thumb
+# opening, where there is no palm, they are the palm's mirrored across the edge. At the outline
+# nothing is fixed: the grid goes on FILL_EXTEND past it.
+FILL_X = setting('IPXW', 44.0)  # the region starts at this x
+FILL_GRID = setting('IPH', 0.5)
+# the fill blends into the palm over this width
+FILL_MARGIN = setting('IPM', 2.0)
+FILL_EXTEND = setting('IPEXT', 3.0)
+FILL_ROLL_FADE = setting('IPRF', 36.0)
+
+
+def fill_region_within(area):
+    """The part of an area in front of the thumb opening."""
+    edge_point = (outer_edge - 1.0) * thumb_side_normal
+    inside_edge = Polygon(
+        [
+            edge_point + 1e3 * thumb_side_dir,
+            edge_point - 1e3 * thumb_side_dir,
+            edge_point - 1e3 * thumb_side_dir - 1e3 * thumb_side_normal,
+            edge_point + 1e3 * thumb_side_dir - 1e3 * thumb_side_normal,
+        ]
+    )
+    in_front_of_flank = shapely.box(-1e3, -1e3, 1e3, flank_front_y)
+    inner_front = area.difference(joined_opening).intersection(
+        shapely.box(FILL_X, -1e3, 1e3, -30.0)
+    )
+    return inner_front.intersection(unary_union([in_front_of_flank, inside_edge]))
+
+
+fill_region = fill_region_within(case_outline)
+
+
+def fill_share(x, y):
+    """How much the fill counts at a point: 1 inside its region, falling to 0 within FILL_MARGIN."""
+    distance = shapely.distance(fill_region, shapely.points(x, y))
+    return smoothstep(np.clip(1 - distance / FILL_MARGIN, 0, 1))
+
+
+def unrolled_palm(x, y):
+    """The palm's height around the fill."""
+    rule = palm_triangle(x, y) + thumb_rim_excess(x, y) - edge_roll(x, y)
+    return flank(np.c_[x, y], rule) + fill_edge_roll(x, y)
+
+
+def reflected_palm(points):
+    """The palm's height for points inside the opening, mirrored across its edge."""
+    edge, xy = joined_opening.exterior, shapely.points(points[:, 0], points[:, 1])
+    foot = shapely.line_interpolate_point(edge, shapely.line_locate_point(edge, xy))
+    foot = np.c_[shapely.get_x(foot), shapely.get_y(foot)]
+    mirrored = 2 * foot - points
+    return 2 * unrolled_palm(foot[:, 0], foot[:, 1]) - unrolled_palm(mirrored[:, 0], mirrored[:, 1])
+
+
+def fill_bending_matrix(in_domain):
+    """Equations that measure how much the surface bends at each grid point. Solving for the least
+    sum of their squares gives the smoothest surface.
+    """
+    everything, first, middle, last = slice(None), slice(0, -2), slice(1, -1), slice(2, None)
+    here, following = slice(0, -1), slice(1, None)
+    r2 = np.sqrt(2)
+    stencils = (
+        (((everything, first), 1.0), ((everything, middle), -2.0), ((everything, last), 1.0)),
+        (((first, everything), 1.0), ((middle, everything), -2.0), ((last, everything), 1.0)),
+        (
+            ((here, here), r2),
+            ((here, following), -r2),
+            ((following, here), -r2),
+            ((following, following), r2),
+        ),
+    )
+    index = np.arange(in_domain.size).reshape(in_domain.shape)
+    rows, columns, values = [], [], []
+    row_count = 0
+    for stencil in stencils:
+        complete = np.logical_and.reduce([in_domain[nodes] for nodes, _ in stencil])
+        n = int(complete.sum())
+        for nodes, coefficient in stencil:
+            rows.append(row_count + np.arange(n))
+            columns.append(index[nodes][complete])
+            values.append(np.full(n, coefficient))
+        row_count += n
+    entries = np.concatenate(values), (np.concatenate(rows), np.concatenate(columns))
+    return sparse.csr_matrix(entries, shape=(row_count, in_domain.size))
+
+
+def solve_fill():
+    """The fill as a spline."""
+    xs = np.arange(FILL_X - 6, case_outline.bounds[2] + 3, FILL_GRID)
+    ys = np.arange(case_outline.bounds[1] - 3, -24.0, FILL_GRID)
+    grid_x, grid_y = np.meshgrid(xs, ys)
+    x, y = grid_x.ravel(), grid_y.ravel()
+    nodes = shapely.points(x, y)
+    extended = case_outline.buffer(FILL_EXTEND, quad_segs=32)
+    in_opening = shapely.contains(joined_opening, nodes)
+    edge_row = in_opening & (shapely.distance(joined_opening.exterior, nodes) <= 2.5 * FILL_GRID)
+    in_domain = shapely.contains(extended, nodes) & (~in_opening | edge_row)
+    free = in_domain & shapely.contains(fill_region_within(extended), nodes)
+    fixed = in_domain & ~free
+
+    rule = unrolled_palm(x, y)
+    rule[edge_row] = reflected_palm(np.c_[x, y][edge_row])
+    bending = fill_bending_matrix(in_domain.reshape(grid_x.shape))
+    a_free, a_fixed = bending[:, free], bending[:, fixed]
+    z = rule.copy()
+    z[free] = spsolve((a_free.T @ a_free).tocsc(), -(a_free.T @ (a_fixed @ rule[fixed])))
+
+    return RectBivariateSpline(ys, xs, z.reshape(grid_x.shape), kx=3, ky=3)
+
+
+fill_spline = solve_fill()
+
+
+# ---------------------------------------------------------------- heights along the outline
+# The height at the back comes from the back lip, at the inner side from the deck, in front from the
+# palm, and on the pinky side it is a little below the rim. These blend at the corners.
+PINKY_BLEND = setting('PBLEND', 20)
+c6_back_corner_x = max(p[0] for p, _ in c6_lip_points if p[1] > shelf_level_y - 1)
+
+
+def back_outline_height(x, y):
+    """Height of the back edge: the back lip's line, continued with the same slope until the shelf
+    is lower.
+    """
+    lip = np.where(
+        x > back_lip_end_x,
+        back_lip_end_z + back_lip_end_slope * (x - back_lip_end_x),
+        back_lip_z(x),
+    )
+    shelf_z = shelf(x, np.maximum(y, shelf_level_y - SHELF_LEVEL_ROUND))
+    # the blend between the two is SHRAMP mm long
+    width = 0.5 * setting('SHRAMP', 8) * max(back_lip_end_slope - SHELF_PLANE[1], 1e-3)
+    return soft_min(lip, shelf_z, width)
+
+
+def pinky_outline_height(points, palm):
+    """Height of the pinky side: a little below the rim, then blending into the palm. The blend must
+    end at the palm's crest, or the edge would be lower than the palm there.
+    """
+    y = points[:, 1]
+    fade = np.clip((back_pinky_y - y) / setting('DROPFADE', 25), 0, 1)
+    rim = rim_z[rim_tree.query(points)[1]] - setting('DROP', 6) * fade**2 * (3 - 2 * fade)
+    palm_share = smoothstep(np.clip((CREST_Y + PINKY_BLEND - y) / PINKY_BLEND, 0, 1))
+    return rim + palm_share * (palm - rim)
+
+
+def outline_heights(points):
+    """Height of the case's top edge at points on the outline.
+
+    Each of the six sides has a rule of its own. At a point, all are averaged, each side weighted by
+    how near it is, so that the height passes smoothly from one rule to the next at the corners.
+    """
+    x, y = points[:, 0], points[:, 1]
+    corners = list(sharp_outline.exterior.coords)[:6]
+    sides = [LineString([corners[i], corners[(i + 1) % 6]]) for i in range(6)]
+    xy = shapely.points(x, y)
+    distance = np.array([shapely.distance(side, xy) for side in sides])
+    deck_z, palm = deck(x, y), palm_height(x, y, plain=True)
+    back = back_outline_height(x, y)
+    diagonal_share = smoothstep(np.clip((thumb_back_y - y) / setting('PDIAGF', 30), 0, 1))
+    diagonal = deck_z + (palm - deck_z) * diagonal_share
+    pinky = pinky_outline_height(points, palm)
+    rules = np.array([back, back, deck_z, diagonal, palm, pinky])  # one per side, in order
+    weight = np.exp(-((distance / setting('CBLEND', 8)) ** 2)) + 1e-12
+    z = (weight * rules).sum(0) / weight.sum(0)
+    z = gaussian_filter1d(z, 6.0, mode='wrap')
+    # the smoothing also blurred the back's own shape: restore it
+    back_share = (weight[0] + weight[1]) / weight.sum(0)
+    z = z + back_share * (back - gaussian_filter1d(back, 6.0, mode='wrap'))
+    z = flank(points, z)
+    return z + fill_share(x, y) * (palm_height(x, y) - z)
+
+
+outline_points = points_around(case_outline, 1.0)
+outline_z = outline_heights(outline_points)
+
+
+# ---------------------------------------------------------------- the raised sides
+# RIM_LIFT raises the case at the left and right of the keys, to hide more of the switches. The back, the palm and
+# the edges in front of the keys stay as they are.
+#
+# On the left, the lip beside the little finger becomes one arch, which starts and ends as the lip did. It is as
+# close as it can be to the lip raised by PINKY_LIFT. The outline rises with it. On the right, the edge becomes one
+# smooth slope: the shelf tilts up about its back, and from its front a single curve runs past the thumbs down to
+# the palm's edge. The tilt is such that the edge rises by RIM_LIFT where it rises most. 0 turns all of this off.
+RIM_LIFT = setting('RIM_LIFT', 2.0)
+PINKY_LIFT = setting('PINKY_LIFT', RIM_LIFT)  # the same for the arch: the less, the deeper it dips
+LIFT_FADE_FRONT = setting('LIFTFF', 30.0)  # lengths of the fades: behind the palm's crest,
+LIFT_FADE_BACK = setting('LIFTFB', 24.0)  # at the back corners of the main well,
+LIFT_FADE_SLOPE = setting('LIFTFS', 24.0)  # from the slope beside B (stage 07), which can't rise,
+LIFT_FADE_THUMBS = setting('LIFTFT', 12.0)  # and from the thumbs' outer edge inward
+lift_slope_corner = key_to_world(KEY['U2'], np.array([[-9.0, 9.0, 0.0]]))[0, :2]
+on_pinky_lip_x = main_opening.bounds[0] + 0.25  # the lip beside the little finger is left of this
+
+
+def ramp_up(t):
+    return smoothstep(np.clip(t, 0, 1))
+
+
+def find_side_slope():
+    """The slope on the right: y along the edge, its old height, how far the slope is above it, and the tilt of the
+    shelf.
+    """
+    on_right = (outline_points[:, 0] > outer_edge - 15) & (outline_points[:, 1] < shelf_level_y)
+    order = np.argsort(outline_points[on_right, 1])
+    y, old_z = outline_points[on_right, 1][order], outline_z[on_right][order]
+    start_y = float(thumb_opening.bounds[3]) + 10  # behind this, the edge is the shelf's
+    start_z = np.interp(start_y, y, old_z)
+    # the slope ends where the shelf, tilted as little as it can be to clear the edge, would touch it
+    below_shelf = old_z - (start_z - SHELF_SLOPE_Y * (start_y - y))
+    tilts = np.where(y < start_y, below_shelf / (shelf_level_y - y), -np.inf)
+    touch = int(np.argmax(tilts))
+    touch_slope = float(np.gradient(old_z, y)[touch])
+    on_curve = (y > y[touch]) & (y < start_y)
+
+    def above(tilt):
+        lift = np.where(y > y[touch], tilt * (shelf_level_y - levelling_y(y)), 0)
+        curve = CubicHermiteSpline(
+            [y[touch], start_y],
+            [old_z[touch], start_z + tilt * (shelf_level_y - start_y)],
+            [touch_slope, SHELF_SLOPE_Y - tilt],
+        )
+        lift[on_curve] = curve(y[on_curve]) - old_z[on_curve]
+        return lift
+
+    tilt = 0.0
+    lift = np.zeros(len(y))
+    if RIM_LIFT:
+        least, most = above(0).max(), above(4 * tilts[touch]).max()
+        if not least < RIM_LIFT < most:
+            sys.exit('RIM_LIFT must be 0, or between %.1f and %.1f' % (least, most))
+        tilt = brentq(lambda t: above(t).max() - RIM_LIFT, 0, 4 * tilts[touch])
+        lift = above(tilt)
+    return y, old_z, lift, tilt
+
+
+side_y, side_old_z, side_above, SHELF_TILT = find_side_slope()
+side_peak = int(np.argmax(side_above))
+
+
+def front_lift_share(y):
+    return ramp_up((np.asarray(y, float) - CREST_Y) / LIFT_FADE_FRONT)
+
+
+def find_pinky_arch():
+    """The arch: y along the lip, and how far the arch is above the lip."""
+    on_lip = np.nonzero(rim_points[:, 0] < on_pinky_lip_x)[0]
+    on_lip = on_lip[np.argsort(rim_points[on_lip, 1])]
+    y, old_z = rim_points[on_lip, 1], rim_z[on_lip]
+    length = y[-1] - y[0]
+    t = (y - y[0]) / length
+    end = y - y[0] < 2, y[-1] - y < 2
+    slope0, slope1 = (np.polyfit(t[k], old_z[k], 1)[0] for k in end)
+    # between the ends, a curve with their heights and slopes, plus two bulges that keep both
+    ends = CubicHermiteSpline([0, 1], old_z[[0, -1]], [slope0, slope1])(t)
+    bulges = (t * (1 - t))[:, None] ** 2 * np.c_[np.ones(len(t)), t]
+    raised = old_z + PINKY_LIFT * front_lift_share(y) * ramp_up((y[-1] - y) / LIFT_FADE_BACK)
+    arch = ends + bulges @ np.linalg.lstsq(bulges, raised - ends, rcond=None)[0]
+    return y, (arch - old_z if RIM_LIFT else np.zeros(len(y)))
+
+
+pinky_y, pinky_above = find_pinky_arch()
+
+
+def pinky_side_lift(x, y):
+    return np.where(x < on_pinky_lip_x, np.interp(y, pinky_y, pinky_above), 0)
+
+
+def thumb_side_share(points):
+    """1 at the thumbs' outer edge and outside it, falling to 0 inward."""
+    return ramp_up(1 + (points @ thumb_side_normal - outer_edge) / LIFT_FADE_THUMBS)
+
+
+def side_lift(y):
+    return np.interp(y, side_y, side_above)
+
+
+def rim_lift(points, old_z):
+    x, y = points.T
+    from_slope = np.hypot(x - lift_slope_corner[0], y - lift_slope_corner[1])
+    beside = ramp_up(from_slope / LIFT_FADE_SLOPE) * ramp_up((x - lift_slope_corner[0]) / 8)
+    outer = thumb_side_share(points) * (y < thumb_opening.bounds[3])
+    lift = np.where(
+        y > side_y[side_peak],
+        RIM_LIFT * ramp_up((shelf_level_y - y) / LIFT_FADE_BACK),
+        side_lift(y),
+    )
+    lift = beside * lift * np.maximum(outer, front_lift_share(y))
+    # the thumbs' outer edge follows the slope exactly
+    to_slope = np.interp(y, side_y, side_old_z + side_above) - old_z
+    on_slope = outer * (y > CREST_Y) * bool(RIM_LIFT) * ramp_up((side_y[side_peak] + 6 - y) / 6)
+    lift += on_slope * (to_slope - lift)
+    return lift + pinky_side_lift(x, y)
+
+
+def outline_lift(points):
+    x, y = points.T
+    # smoothed as in outline_heights, or the edge would keep the lip's old waves
+    pinky = gaussian_filter1d(pinky_side_lift(x, y), 6.0, mode='wrap')
+    return np.where(x > lift_slope_corner[0], side_lift(y) * thumb_side_share(points), pinky)
+
+
+level_palm_height = palm_height
+
+
+def palm_height(x, y, plain=False):
+    """The palm's height, with the end of that slope beside the thumbs."""
+    points = np.stack(np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float)), -1)
+    return level_palm_height(x, y, plain) + side_lift(points[..., 1]) * thumb_side_share(points)
+
+
+SHELF_PLANE = SHELF_PLANE + np.array([SHELF_TILT * shelf_level_y, 0, -SHELF_TILT])
+rim_z = rim_z + rim_lift(rim_points, rim_z)
+outline_z = outline_z + outline_lift(outline_points)

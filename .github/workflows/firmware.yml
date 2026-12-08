@@ -1,0 +1,65 @@
+# Builds the firmware files listed in firmware/build.yaml. ZMK's own ready-made workflow (build-user-config)
+# can't be used: it needs the ZMK files at the top of the repository, and here they are in firmware/.
+name: Odyssey firmware
+
+on:
+  push:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  pull_request:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      build_matrix: ${{ steps.fetch.outputs.build_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: fetch
+        run: echo "build_matrix=$(yq -oj -I0 firmware/build.yaml)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: matrix
+    runs-on: ubuntu-latest
+    container:
+      image: zmkfirmware/zmk-build-arm:stable
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.matrix.outputs.build_matrix) }}
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache west modules
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            firmware/modules/
+            firmware/tools/
+            firmware/zephyr/
+            firmware/bootloader/
+            firmware/zmk/
+          key: ${{ runner.os }}-west-${{ hashFiles('firmware/config/west.yml') }}
+          restore-keys: ${{ runner.os }}-west-
+      - name: West init / update
+        run: |
+          west init -l config || true
+          west update --fetch-opt=--filter=tree:0
+          west zephyr-export
+      - name: West build (${{ matrix.artifact-name }})
+        shell: bash
+        run: |
+          west build -s zmk/app -d build/out -b "${{ matrix.board }}" ${{ matrix.snippet && format('-S {0}', matrix.snippet) || '' }} \
+            -- -DZMK_CONFIG="$GITHUB_WORKSPACE/firmware/config" -DSHIELD="${{ matrix.shield }}" ${{ matrix.cmake-args }}
+          mkdir -p build/artifacts
+          cp build/out/zephyr/zmk.uf2 "build/artifacts/${{ matrix.artifact-name }}.uf2"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact-name }}
+          path: firmware/build/artifacts

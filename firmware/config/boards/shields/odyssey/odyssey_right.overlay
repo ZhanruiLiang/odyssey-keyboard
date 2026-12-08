@@ -1,0 +1,18 @@
+#include "odyssey.dtsi"
+
+&default_transform {
+    col-offset = <7>;
+};
+
+// each comment: nice!nano pin (pad), chip pin, line on the boards, connector pin on the controller board, keys
+&kscan0 {
+    col-gpios
+        = <&pro_micro 10 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>  // col 0: D10 (pad 13) P0.09 COL_0, J3 pin 5,             c0
+        , <&pro_micro 16 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>  // col 1: D16 (pad 14) P0.10 COL_1, J3 pin 6,             c1
+        , <&pro_micro 14 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>  // col 2: D14 (pad 15) P1.11 COL_2, J3 pin 7,             c2
+        , <&pro_micro 15 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>  // col 3: D15 (pad 16) P1.13 COL_3, J3 pin 13, J5 pin 8,  c3 + thumbs N, U3
+        , <&pro_micro 18 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>  // col 4: D18 (pad 17) P1.15 COL_4, J3 pin 14, J5 pin 9,  c4 + thumbs T2, U2
+        , <&pro_micro 19 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>  // col 5: D19 (pad 18) P0.02 COL_5, J3 pin 15, J5 pin 10, c5 + thumb T3
+        , <&pro_micro 20 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>  // col 6: D20 (pad 19) P0.29 COL_6, J3 pin 16,            c6
+        ;
+};

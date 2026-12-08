@@ -1,0 +1,93 @@
+# Settings for `python -m odyssey build`. Every value here is the default: delete a line to go back to it.
+# To keep several versions, copy this file and pass the copy with --config FILE.
+# An extreme value can make the build fail. The error usually names the rule it broke.
+
+[output]
+format = "3mf"            # "stl", "obj" or "ply" writes the case parts in that format as well as 3MF
+halves = ["L", "R"]       # which halves of the case to write: left, right or both
+
+[case]
+# -- key well and lips
+key_clearance = 1.0       # mm   gap between each keycap and the edge of its key opening
+keycap_height = 16.0      # mm   height of the keycap space kept free above each switch plate
+# A plate is the flat surface that a key's switch clips into. A lip is the edge of the case around the keys.
+rim_side = 4.5            # mm   height of the side lips above the plates
+rim_front = 3.0           # mm   height of the front lip (bottom row) above the plates
+rim_back = 5.0            # mm   height of the back lip (number row) above the plates
+rim_thumb = 2.5           # mm   height of the lip around the thumb keys above their plates
+side_lift = 2.0           # mm   how much higher the left and right sides of the case are than those lips, to hide more
+                          #      of the switches. The palm, the front and the back stay as they are. 0: not raised
+
+# -- outline
+back_margin = 9.0         # mm   case strip behind the number-row keycaps (at its thinnest point)
+pinky_margin = 11.0       # mm   case strip beside the pinky column
+thumb_margin = 10.0       # mm   case strip outside the thumb cluster
+corner_radius = 20.0      # mm   radius of the back corners of the outline
+palm_corner_radius = 25.0 # mm   radius of the front-pinky palm corner (the front-inner corner is 1.25 x this)
+top_edge_round = 2.5      # mm   round on the outer top edge
+opening_edge_round = 1.5  # mm   round on the edges of the key openings
+
+# -- palm rest
+palm_length = 85.0        # mm   palm rest length in front of the lowest key
+palm_apex_height = 30.0   # mm   palm height at its highest point (in front of the main thumb key)
+palm_front_height = 18.0  # mm   palm height at the front edge, under the apex
+palm_front_pinky_height = 11.5  # mm   palm height at the front-pinky corner
+split_offset = 7.0        # mm   distance from the key openings forward to the seam between case and palm rest
+split_chamfer = 0.8       # mm   45 deg chamfer on both visible edges of the seam
+nut_width = 5.7           # mm   width of the pockets for the palm rest's M3 nuts (nut 5.5 + gap 0.2)
+
+# -- shell
+top_skin = 3.0            # mm   thickness of the case's top
+skin_min = 1.2            # mm   the top gets thinner to make room for the boards, but never thinner than this
+board_clearance = 0.5     # mm   gap between the boards and the top
+wall_thickness = 3.0      # mm   outer wall thickness
+
+# -- bottom covers and heat-set inserts
+cover_thickness = 3.0     # mm   bottom cover plate thickness
+cover_clearance = 0.2     # mm   gap around each cover in its recess (also the gap between the two cover halves)
+cover_ledge = 2.5         # mm   width of the ledge the cover rests on
+insert_diameter = 4.6     # mm   heat-set insert outer diameter
+insert_length = 5.7       # mm   heat-set insert length
+# insert_hole = 4.45      # mm   insert hole diameter (default: insert_diameter - 0.15)
+# insert_hole_depth = 6.7 # mm   insert hole depth (default: insert_length + 1.0)
+ear_diameter = 11.0       # mm   diameter of the posts that hold the inserts
+screw_hole = 3.4          # mm   clearance hole of the cover screws (M3)
+screw_head_diameter = 6.9 # mm   width of the countersink for the screw head (an ISO 10642 M3 head is at most 6.72)
+
+# -- back wall and controller
+usb_port_height = 13.0    # mm   height of the USB-C panel port centre above the desk
+# usb_port_x = 57.5       # mm   x of the USB-C port centre (default: derived from the controller position)
+switch_offset = 31.9      # mm   distance from the USB-C port to the power switch along the back wall
+switch_clearance = 0.35   # mm   gap around the power switch's lever
+battery_slot = 6.0        # mm   height of the battery slot under the controller board
+rail_clearance = 0.35     # mm   gap between the controller board and the rails over it
+reserve_header_space = true  # keep room for the 2x8 and 2x5 pin headers on the boards, for hand wiring
+usb_cable_bend_radius = 10.0  # mm   how tightly the USB cable can bend between the back wall and the controller board;
+                          #      a larger radius moves the board further forward
+
+# -- display window
+display_window = true     # a window for the 0.91" 128x32 OLED display
+display_wall_margin = 10.1  # mm   from the rounded edge of the inner side wall to the window
+
+# -- build
+surface_resolution = 0.3  # mm   grid step of the top surface (smaller: finer and slower)
+skin_map = true           # write skin_map.png, a picture of how thick the case's top is
+flex_renders = true       # write flexcav_sections.png and flexcav_bottom.png, pictures of the boards in the case
+
+[case.advanced]
+# Any other setting in case/generator/stages/, by the name it has there in setting('NAME', default). Nothing checks
+# these. Example:
+# RCVX = 2.0              # mm   corner radius of the key openings
+
+[layout]
+# Where the keys are. Columns are c0 (little finger) to c6 (inner). To apply a change:
+#   1. python tools/assets.py inputs    the new layout, and the switch holders (needs holder_generator)
+#   2. python -m odyssey build pcb      the boards
+#   3. python -m odyssey build case
+curl_c0_c1 = 10.0         # deg  how far the top keys of c0 and c1 curl up towards you
+curl_c4 = 5.0             # deg  the same for c4
+curl_c5 = 10.0            # deg  the same for c5 and c6
+roll_c4 = 5.0             # deg  sideways tilt of column c4 into the well
+roll_c5 = 10.0            # deg  the same for c5
+c6_counter_roll = 10.0    # deg  how much of c5's tilt is taken back for c6
+holder_generator = ""     # folder of the program that makes the switch holders (not part of this repository)

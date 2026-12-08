@@ -1,0 +1,101 @@
+if SHIELD_ODYSSEY_LEFT
+
+config ZMK_KEYBOARD_NAME
+    default "Odyssey"
+
+config ZMK_SPLIT_ROLE_CENTRAL
+    default y
+
+endif # SHIELD_ODYSSEY_LEFT
+
+if SHIELD_ODYSSEY_RIGHT
+
+config ZMK_KEYBOARD_NAME
+    default "Odyssey R"
+
+endif # SHIELD_ODYSSEY_RIGHT
+
+if SHIELD_ODYSSEY_LEFT || SHIELD_ODYSSEY_RIGHT
+
+config ZMK_SPLIT
+    default y
+
+config ZMK_RGB_UNDERGLOW
+    default y
+
+endif # SHIELD_ODYSSEY_LEFT || SHIELD_ODYSSEY_RIGHT
+
+if SHIELD_ODYSSEY_OLED
+
+config ZMK_DISPLAY
+    default y
+
+# Turning the LEDs off normally cuts their power supply. The display shares that supply, so keep it on.
+config ZMK_RGB_UNDERGLOW_EXT_POWER
+    default n
+
+# The status screen in portrait, 32 pixels wide and 128 tall (portrait_status.c). Without it: ZMK's own
+# landscape screen.
+config ODYSSEY_OLED_PORTRAIT
+    bool "Odyssey OLED: vertically stacked (portrait) status screen"
+    select LV_USE_IMAGE
+    select LV_USE_CANVAS
+    select LV_FONT_MONTSERRAT_12
+    select LV_FONT_UNSCII_8
+
+if ODYSSEY_OLED_PORTRAIT
+
+# memory for LVGL: the default 2048 bytes are too few for this screen
+config LV_Z_MEM_POOL_SIZE
+    default 4096
+
+choice ZMK_DISPLAY_STATUS_SCREEN
+    default ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
+endchoice
+
+choice ZMK_DISPLAY_WORK_QUEUE
+    default ZMK_DISPLAY_WORK_QUEUE_DEDICATED
+endchoice
+
+endif # ODYSSEY_OLED_PORTRAIT
+
+config ODYSSEY_BOOT_LOGO
+    bool "Odyssey OLED: show the logo at boot"
+    default y
+
+if ODYSSEY_BOOT_LOGO
+
+config ODYSSEY_BOOT_LOGO_MS
+    int "How long the logo stays, in milliseconds"
+    default 2000
+
+endif # ODYSSEY_BOOT_LOGO
+
+endif # SHIELD_ODYSSEY_OLED
+
+if ZMK_DISPLAY
+
+config I2C
+    default y
+
+config SSD1306
+    default y
+
+endif # ZMK_DISPLAY
+
+if LVGL
+
+config LV_Z_VDB_SIZE
+    default 64
+
+config LV_DPI_DEF
+    default 148
+
+config LV_Z_BITS_PER_PIXEL
+    default 1
+
+choice LV_COLOR_DEPTH
+    default LV_COLOR_DEPTH_1
+endchoice
+
+endif # LVGL

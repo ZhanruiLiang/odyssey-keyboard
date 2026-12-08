@@ -1,0 +1,55 @@
+/*
+ * The LEDs: a chain of 37 SK6812MINI-E per half, with its data on P0.06 (D1). firmware/CROSSCHECK.md lists their order.
+ * They use SPI 3 because SPI 0 shares its hardware with the display's I2C 0.
+ */
+
+#include <dt-bindings/led/led.h>
+
+// columns 0 and 1 are on P0.09 and P0.10, which are NFC pins by default
+&uicr {
+    nfct-pins-as-gpios;
+};
+
+&pinctrl {
+    spi3_default: spi3_default {
+        group1 {
+            psels = <NRF_PSEL(SPIM_MOSI, 0, 6)>;
+        };
+    };
+
+    spi3_sleep: spi3_sleep {
+        group1 {
+            psels = <NRF_PSEL(SPIM_MOSI, 0, 6)>;
+            low-power-enable;
+        };
+    };
+};
+
+&spi3 {
+    compatible = "nordic,nrf-spim";
+    status = "okay";
+
+    pinctrl-0 = <&spi3_default>;
+    pinctrl-1 = <&spi3_sleep>;
+    pinctrl-names = "default", "sleep";
+
+    led_strip: ws2812@0 {
+        compatible = "worldsemi,ws2812-spi";
+
+        reg = <0>; /* not used, but required */
+        spi-max-frequency = <4000000>;
+
+        chain-length = <37>;
+        /* the SPI bytes that the LEDs read as a 1 and a 0 */
+        spi-one-frame = <0x70>;
+        spi-zero-frame = <0x40>;
+
+        color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;
+    };
+};
+
+/ {
+    chosen {
+        zmk,underglow = &led_strip;
+    };
+};

@@ -1,0 +1,13 @@
+# The ZMK version. It is a commit because release v0.3.0 is too old to know the board name nice_nano//zmk.
+# To update, put a newer commit or tag here.
+manifest:
+  remotes:
+    - name: zmkfirmware
+      url-base: https://github.com/zmkfirmware
+  projects:
+    - name: zmk
+      remote: zmkfirmware
+      revision: 08a86e6690e06399334f8f52eca558ff12a09fbd # main, 2026-11-28
+      import: app/west.yml
+  self:
+    path: config
