@@ -24,7 +24,8 @@ Provides: controller_frame, controller_xy  board coordinates to world: as a matr
           usb_x, usb_z                     centre of the USB port
           usb_frame, usb_chord, usb_normal, usb_wall_low, usb_wall_high
                                            the port's frame on the wall, as chord_frame gives it
-          frame_solid, chord_frame         helpers for wall ports
+          frame_solid, chord_frame, check_wall
+                                           helpers for wall ports
           cable_channels                   flat cable channels along the cover: (name, plan,
                                            length)
 """
@@ -186,6 +187,44 @@ def wall_y(x):
     return max(point.y for point in getattr(crossing, 'geoms', [crossing]))
 
 
+def wall_is_straight(x, half_w):
+    """Is there a back wall around x, straight enough for a port that is 2 * half_w wide?"""
+    left, _, right, _ = inner_wall.bounds
+    straight = False
+    if left < x - half_w and x + half_w < right:
+        xs = np.linspace(x - half_w, x + half_w, 21)
+        ys = np.array([wall_y(q) for q in xs])
+        straight = np.abs(ys - np.interp(xs, xs[[0, -1]], ys[[0, -1]])).max() <= 1.0
+    return straight
+
+
+def check_wall(option, value, x, half_w, x_of):
+    """Stop if a port's place isn't good. x_of gives the place for a value of the option."""
+    if not wall_is_straight(x, half_w):
+        values = np.arange(-200.0, 200.0, 0.5)
+        good = values[[wall_is_straight(x_of(q), half_w) for q in values]]
+        limits = 'from %g to %g' % (good.min(), good.max()) if len(good) else 'different'
+        sys.exit(
+            'case.%s is %g, but must be %s: the back wall is not straight there' % (option, value, limits)
+        )
+
+
+def check_port_height(x, half_w):
+    """Stop if what is behind the port hits the ledge of the cover, or the top of the case."""
+    ledge_top = COVER_T + LEDGE_HEIGHT + max(COVER_INSET + LEDGE_WIDTH - OUTER_WALL_T, 0.0)
+    xs = np.linspace(x - half_w, x + half_w, 9)
+    top = min(float(top_spline.ev(wall_y(q) - 2.0, q)) for q in xs) - TOP_T
+    least, most = ledge_top + PORT_HALF_H - 0.2, top - PORT_HALF_H
+    if not least <= usb_z <= most:
+        sys.exit(
+            'case.usb_port_height is %g, but must be from %.1f to %.1f: between the ledge of the bottom'
+            ' cover (cover_thickness, cover_ledge) and the top of the case' % (usb_z, least, most)
+        )
+
+
+PORT_HALF_H = 3.5  # half height of the USB port's plate
+
+
 def frame_solid(section_xz, y0, y1, frame):
     """A shape on the wall, given in x and z, made solid along y."""
     section = m3.CrossSection([np.asarray(orient(section_xz, 1.0).exterior.coords[:-1], float)])
@@ -218,6 +257,8 @@ def chord_frame(x0, x1, x_origin, z):
 usb_mouth_x = (reference_centre + usb_mouth[0] * U_AXIS + usb_mouth[1] * W_AXIS)[0]
 usb_z = setting('USB_Z', 13.0)
 usb_x = setting('USB_XC', float(np.round(usb_mouth_x - setting('USB_PORTDX', 20.0), 1)))
+check_wall('usb_port_x', usb_x, usb_x, 16, lambda value: value)
+check_port_height(usb_x, 16)
 usb_frame, usb_chord, usb_normal, usb_wall_high, usb_wall_low = chord_frame(
     usb_x - 16, usb_x + 16, usb_x, usb_z
 )
@@ -262,10 +303,19 @@ def extender_front():
 
 
 def cable_bend_gap():
-    """The room between extender and board for the cable to bend up over the board's edge."""
+    """The room between extender and board for the cable to bend up over the board's edge, and past the parts on it."""
     bend_centre_height = usb_z + USB_BEND_R - controller_top_z
     outer_radius = USB_BEND_R + USB_CABLE_D / 2 + EXTENDER_CLEARANCE
-    return float(np.sqrt(max(outer_radius**2 - bend_centre_height**2, EXTENDER_CLEARANCE**2)))
+    gap = float(np.sqrt(max(outer_radius**2 - bend_centre_height**2, EXTENDER_CLEARANCE**2)))
+    cable_w = (usb_frame[:2, 3] - reference_centre) @ W_AXIS
+    beside = np.abs(CELL_W[:-1] + 0.5 - cable_w) < USB_CABLE_D / 2 + EXTENDER_CLEARANCE + 0.5
+    for u, heights in zip(CELL_U[1:], both_parts[0][:, beside]):
+        height = heights.max(initial=0.0)
+        if height > 0.05:
+            below_centre = max(bend_centre_height - height, 0.0)
+            reach = np.sqrt(max(outer_radius**2 - below_centre**2, 0.0))
+            gap = max(gap, float(reach - (BOARD_HALF_L - u)))
+    return gap
 
 
 extender_u, bend_gap = extender_front(), cable_bend_gap()

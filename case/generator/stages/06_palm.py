@@ -6,7 +6,9 @@ is near the main thumb key:
   pinky    the slope on the little finger's side of the ridge
   inner    the slope on the other side
 The palm rolls down at its front and sides. Where the edge of the thumb opening stands higher than
-the palm, that extra height fades out toward the front.
+the palm, that extra height fades out toward the front. With default settings that is all. The three
+height settings then move the apex, the front and the front pinky corner up or down from there, and
+the slope setting tilts the inner side.
 
 The deck is the surface around the thumb keys: the higher of shelf and palm, blended. The thumbs
 have no raised lip; the edge of their opening is level with the deck.
@@ -31,7 +33,9 @@ Provides: rim_points, rim_z, rim_tree  the rim: points every rim_step, heights, 
           outline_points, outline_z    points along the outline, and the top's height there
           palm_height(x, y)            the palm's height
           SHELF_PLANE                  the shelf's plane, now with the tilt of the raised sides
+          palm_spots                   x, y of the three points whose heights are settings
           CREST_Y                      y of the palm's crest: the palm is in front of it
+          FACING_Y                     the main well's lip faces the palm in front of this y
           fill_region                  plan of the inner front
           c6_back_corner_x             x of the inner back corner of c6r0
           soft_min, soft_minimum       a minimum with a rounded crease: by width / by height
@@ -41,20 +45,29 @@ Provides: rim_points, rim_z, rim_tree  the rim: points every rim_step, heights, 
 from scipy.interpolate import BSpline, CubicHermiteSpline
 from scipy.optimize import brentq
 
-# ---- the palm triangle: heights in mm, angles in degrees
-APEX_X = peak_x + setting('PALM_DX', -9.5)  # the apex: x,
+# ---- the finished palm's heights (the settings)
+PALM_APEX_HEIGHT = setting('PALM_ZA', 45.3)  # near the apex
+PALM_FRONT_HEIGHT = setting('PALM_ZFT', 28.7)  # at the front end of the ridge
+PALM_PINKY_HEIGHT = setting('PALM_ZLOW', 20.4)  # at the front pinky corner
+PALM_INNER_SLOPE = setting('PALM_IN', 8)  # degrees: how steeply it falls to the inner side
+
+# ---- the palm triangle, before the thumbs' edge raises it: heights in mm, angles in degrees
+DEFAULT_APEX_OFFSET = -9.5
+APEX_OFFSET = setting('PALM_DX', DEFAULT_APEX_OFFSET)
+APEX_X = peak_x + APEX_OFFSET  # the apex: x,
 CREST_Y = peak_y  # y,
-APEX_Z = setting('PALM_ZA', 30.0)  # and height
+APEX_Z = 30.0  # and height
 CREST_ROUND = setting('PALM_CRW', 8)  # length of the round where the level crest starts to fall
 RIDGE_CROWN = setting('PALM_CROWN', 0.5)  # how much the ridge bulges halfway down
-FRONT_PINKY_Z = setting('PALM_ZLOW', 11.5)  # height near the front pinky corner
-RIDGE_FRONT_Z = setting('PALM_ZFT', 18.0)  # height at the front end of the ridge
-INNER_FALL = np.tan(np.radians(setting('PALM_IN', 10)))
+FRONT_PINKY_Z = 11.5  # height near the front pinky corner
+RIDGE_FRONT_Z = 18.0  # height at the front end of the ridge
+INNER_FALL = np.tan(np.radians(10))
 PINKY_BACK_Z = setting('PALM_ZB0', 27.4)  # the line across the palm's back, on the pinky side: its height at the start,
 KNEE_X = setting('PALM_XK', -30)  # the x where it gets steeper,
 KNEE_ROUND = setting('PALM_KRW', 15)  # the length of the round there,
 BACK_RISE = np.tan(np.radians(setting('PALM_SXB', 1.5)))  # and its slope before that
 RIDGE_ROUND = setting('PRW', 20)
+SLOPE_FADE = setting('PALM_INF', 40.0)  # palm_inner_slope counts fully from this distance to the thumbs' edge
 EDGE_ROLL_WIDTH = setting('PROLLW', 12)  # how far the palm's edges roll down, and over what width
 EDGE_ROLL_DROP = setting('PROLLD', 3)
 # the extra height in front of the thumbs: how steeply it fades, and the round where it ends
@@ -62,11 +75,13 @@ EXCESS_FALL = np.tan(np.radians(setting('PTSL', 4.5)))
 EXCESS_ROUND = setting('PTK', 2.0)
 MIN_THUMB_EDGE = setting('DECKMIN', 1.5)  # least height of the thumbs' edge above their plates
 
-# Heights are given 3 mm inside the front and the pinky side.
+# These heights are 3 mm inside the front and the pinky side.
 anchor_x, anchor_y = pinky_side_x + 3, palm_front_y + 3
 palm_depth = CREST_Y - anchor_y
 anchor_z = FRONT_PINKY_Z + EDGE_ROLL_DROP * (1 - 3 / EDGE_ROLL_WIDTH) ** 2  # without the roll at the edge
-well_front_x = min(p[0] for p, *_ in main_corners if p[1] < CREST_Y + 2 and p[0] < APEX_X)
+# The main well's lip faces the palm in front of this y: at least its frontmost part does
+FACING_Y = max(CREST_Y + 2, main_opening.bounds[1] + 1)
+well_front_x = min(p[0] for p, *_ in main_corners if p[1] < FACING_Y and p[0] < APEX_X)
 # slope of that line after KNEE_X
 knee_rise = (APEX_Z - (PINKY_BACK_Z + BACK_RISE * (KNEE_X - well_front_x))) / (APEX_X - KNEE_X)
 front_rise = (RIDGE_FRONT_Z - anchor_z) / (APEX_X - anchor_x)
@@ -109,15 +124,31 @@ def palm_triangle(x, y):
 
 
 def thumb_rim_excess(x, y):
-    """How much the palm is raised in front of the thumbs, to meet the edge of their opening."""
-    q = front_rim
-    excess = front_rim_z - palm_triangle(q[:, 0], q[:, 1])
-    raised = np.full(len(x), -1e9)
-    chunk = 4000
-    for i in range(0, len(x), chunk):
-        near = slice(i, i + chunk)
-        distance = np.hypot(x[near, None] - q[None, :, 0], y[near, None] - q[None, :, 1])
-        raised[near] = (excess[None, :] - EXCESS_FALL * distance).max(1)
+    """How much the palm is raised in front of the thumbs, to meet the edge of their opening.
+
+    With the apex far to the inner side, the edge needs more raise at its two ends than in between. The raises of both
+    parts then meet in a valley. It is rounded, as much as it can be without raising the edge's end.
+    """
+    excess = front_rim_z - palm_triangle(*front_rim.T)
+
+    def raise_of(part, px, py):
+        raised = np.full(len(px), -1e9)
+        chunk = 4000
+        for i in range(0, len(px), chunk):
+            near = slice(i, i + chunk)
+            distance = np.hypot(px[near, None] - front_rim[None, part, 0], py[near, None] - front_rim[None, part, 1])
+            raised[near] = (excess[None, part] - EXCESS_FALL * distance).max(1)
+        return raised
+
+    pinky_part = front_rim[:, 0] <= front_rim[np.argmin(excess), 0]
+    inner_part = ~pinky_part
+    end = front_rim[pinky_part][np.argmax(excess[pinky_part])][None]
+    valley = float((raise_of(pinky_part, *end.T) - raise_of(inner_part, *end.T))[0])
+    if valley > 0:
+        raised = raise_of(pinky_part, x, y)
+        raised = raised + hinge(raise_of(inner_part, x, y) - raised, valley)
+    else:
+        raised = raise_of(slice(None), x, y)
     return hinge(raised, EXCESS_ROUND / 2)
 
 
@@ -141,7 +172,7 @@ def palm_height(x, y, plain=False):
     shape = np.shape(x * y)
     x, y = np.broadcast_to(x, shape).ravel(), np.broadcast_to(y, shape).ravel()
     roll_drop = edge_roll(x, y)
-    z = palm_triangle(x, y) + thumb_rim_excess(x, y) - roll_drop
+    z = palm_triangle(x, y) + thumb_rim_excess(x, y) + palm_change(x, y) - roll_drop
     if not plain:
         z = flank(np.c_[x, y], z)
         share = fill_share(x, y)
@@ -188,7 +219,7 @@ def thumb_edge_height(points):
 # ---------------------------------------------------------------- the main well's lip
 def lifted_onto_palm(p, z):
     """A corner's height, raised to the palm if it is in front of the little finger's columns."""
-    in_front_of_pinky = p[1] < CREST_Y + 2 and p[0] < KNEE_X
+    in_front_of_pinky = p[1] < FACING_Y and p[0] < KNEE_X
     return max(z, float(palm_triangle(*p))) if in_front_of_pinky else z
 
 
@@ -416,12 +447,103 @@ rim_z_by_rule[dipped] -= dip_share[dipped] * dip[dipped]
 faces_palm = (on_thumb_edge | on_new_edge) & (rim_points[:, 1] < -28)
 front_rim, front_rim_z = rim_points[faces_palm][::10], rim_z_by_rule[faces_palm][::10]
 
+# ---------------------------------------------------------------- the palm's heights
+# The settings are the heights of the finished palm. The hill above doesn't have those heights: the thumbs' edge raises
+# all of it. So its heights are measured, and palm_change adds what is missing. Changing the hill itself instead would
+# change the raise too, and move the rest of the palm the other way.
+
+
+def find_palm_spots():
+    """Where the heights are measured: near the apex, and 3 mm inside the front and the front pinky corner."""
+    ridge = LineString([(APEX_X, -1e3), (APEX_X, CREST_Y)])
+    front_y = case_outline.intersection(ridge).bounds[1]
+    edge, sharp_corner = case_outline.exterior, np.array(case_outline.bounds[:2])
+    corner = edge.interpolate(edge.project(Point(sharp_corner)))
+    inward = np.array([corner.x, corner.y]) - sharp_corner
+    inward = inward / max(np.linalg.norm(inward), 1e-9)
+    return {
+        'apex': (APEX_X, CREST_Y - 4),
+        'front': (APEX_X, front_y + 3),
+        'pinky': (corner.x + 3 * inward[0], corner.y + 3 * inward[1]),
+    }
+
+
+palm_spots = find_palm_spots()
+apex_spot, front_spot, pinky_spot = palm_spots.values()
+apex_change = front_change = pinky_change = extra_fall = 0.0  # until the hill has been measured
+
+
+def forward_share(y):
+    """0 at the apex, 1 at the front."""
+    fallen, start, end = (
+        hinge(CREST_Y - np.asarray(v, float), CREST_ROUND / 2) for v in (y, apex_spot[1], front_spot[1])
+    )
+    return (fallen - start) / (end - start)
+
+
+def palm_change(x, y):
+    """How much the height settings raise the palm. At the crest that is most at the apex and nothing at both sides. At
+    the front it goes smoothly from that of the pinky corner to that of the ridge.
+    """
+
+    def across(a, b):
+        return smoothstep(np.clip((np.asarray(x, float) - a) / (b - a), 0, 1))
+
+    at_crest = apex_change * across(well_front_x, APEX_X) * (1 - across(APEX_X, thumb_opening.bounds[2]))
+    at_front = pinky_change + (front_change - pinky_change) * across(pinky_spot[0], APEX_X)
+    return at_crest + (at_front - at_crest) * forward_share(y) - slope_change(x, y)
+
+
+def slope_change(x, y):
+    """How much lower palm_inner_slope makes the palm. At the thumbs' edge that is nothing: the palm must meet it."""
+    from_thumbs = shapely.distance(thumb_opening, shapely.points(x, y))
+    share = smoothstep(np.clip(from_thumbs / SLOPE_FADE, 0, 1))
+    return extra_fall * share * hinge(np.asarray(x, float) - APEX_X - RIDGE_ROUND / 2, RIDGE_ROUND / 2)
+
+
+def missing_fall():
+    """How much steeper the inner side must be. Its slope now is rounded to 0.1 degrees, like the setting's default."""
+    x, y = APEX_X + RIDGE_ROUND, apex_spot[1] + 0.65 * (front_spot[1] - apex_spot[1])
+    fall = float(palm_height(x - 1, y, plain=True) - palm_height(x + 1, y, plain=True)) / 2
+    slope = round(np.degrees(np.arctan(fall)), 1)
+    return np.tan(np.radians(PALM_INNER_SLOPE)) - np.tan(np.radians(slope))
+
+
+def missing_height(spot, wanted):
+    """How much higher a spot must be. Its height now is rounded to 0.1 mm, like the settings' defaults."""
+    return wanted - round(float(palm_height(*spot, plain=True)), 1)
+
+
+def check_apex():
+    """The apex is right in front of the thumbs' edge. If it were lower than that edge, the edge would be a ridge. If it
+    were higher than the thumbs' keycaps begin, it would be in the thumb's way.
+    """
+    edge = rim_points[rim_tree.query([APEX_X, CREST_Y])[1]][None]
+    low = np.ceil(thumb_edge_height(edge)[0] * 10) / 10
+    high = np.floor(thumb_cap_limit(edge)[0] * 10) / 10
+    if not low <= PALM_APEX_HEIGHT <= high:
+        sys.exit(
+            'palm_apex_height = %g: the palm must meet the edge in front of the thumb keys, so it must be %.1f to %.1f'
+            % (PALM_APEX_HEIGHT, low, high)
+        )
+
+
+check_apex()
+apex_change, front_change, pinky_change = (
+    missing_height(apex_spot, PALM_APEX_HEIGHT),
+    missing_height(front_spot, PALM_FRONT_HEIGHT),
+    missing_height(pinky_spot, PALM_PINKY_HEIGHT) / forward_share(pinky_spot[1]),
+)
+extra_fall = missing_fall()
+
 # ---------------------------------------------------------------- the thumb flank
 # The flank starts at the back of the thumbs, at the shelf's height or a little below the keycaps.
 # It falls forward as steeply as it can without going below the least height of the edge. It can
 # only raise the surface, and that raise fades out in front of the thumbs and inside their opening.
 FLANK_ROUND = setting('FLK', 1.0)  # round where the flank rises above the surface around it
 FLANK_CAP_GAP = setting('FLANKM', 0.3)
+FLANK_LEAST_SLOPE = 0.08
+FLANK_ABOVE_SHELF = 4.0  # a flank that starts higher would leave a crease in the shelf's edge
 FLANK_FADE_FRONT = setting('FLANKF', 30.0)
 FLANK_FADE_INSIDE = setting('FLANKX', 12.0)
 FLANK_FADE_START = setting('FLTR', 0.25)  # share of FLANK_FADE_FRONT in which the fade begins
@@ -435,11 +557,32 @@ back_cap_limit = float(edge_cap_limit[np.argmax(edge_points[:, 1])])
 back_shelf_z = shelf(
     (outer_edge - flank_back_y * thumb_side_normal[1]) / thumb_side_normal[0], flank_back_y
 )
-flank_top = setting('FLZT', min(float(back_shelf_z), back_cap_limit - FLANK_CAP_GAP))
+forward = flank_back_y - edge_points[:, 1]
+
+
+def lowest_flank_top(slope):
+    """The lowest start from which a flank of this slope stays above the least height of the edge."""
+    k = forward > 1.0
+    return float(np.max(edge_floor[k] + FLANK_ROUND / 2 + slope * forward[k]))
+
+
+# Upper keys far above the lower ones need a higher start, or the flank would not fall enough to pass the lower ones.
+flank_top = setting(
+    'FLZT',
+    max(
+        min(max(float(back_shelf_z), lowest_flank_top(FLANK_LEAST_SLOPE)), back_cap_limit - FLANK_CAP_GAP),
+        lowest_flank_top(0),
+    ),
+)
+
+if lowest_flank_top(0) - back_shelf_z > FLANK_ABOVE_SHELF:
+    sys.exit(
+        'the upper thumb keys are too high beside the display shelf: lower layout.upper_thumb_height or'
+        ' upper_thumb_tilt'
+    )
 
 
 def steepest_flank():
-    forward = flank_back_y - edge_points[:, 1]
     k = forward > 1.0
     return float(np.min((flank_top - edge_floor[k] - FLANK_ROUND / 2) / forward[k]))
 
@@ -483,7 +626,8 @@ rim_z = flank(rim_points, rim_z_by_rule)
 # The fill is solved on a grid. Around it, heights are fixed to those of the palm. Inside the thumb
 # opening, where there is no palm, they are the palm's mirrored across the edge. At the outline
 # nothing is fixed: the grid goes on FILL_EXTEND past it.
-FILL_X = setting('IPXW', 44.0)  # the region starts at this x
+# the region starts at this x: the same distance from the ridge wherever that is, but not in front of the main well
+FILL_X = max(setting('IPXW', 44.0) + APEX_OFFSET - DEFAULT_APEX_OFFSET, thumb_opening.bounds[0])
 FILL_GRID = setting('IPH', 0.5)
 # the fill blends into the palm over this width
 FILL_MARGIN = setting('IPM', 2.0)
@@ -520,7 +664,7 @@ def fill_share(x, y):
 
 def unrolled_palm(x, y):
     """The palm's height around the fill."""
-    rule = palm_triangle(x, y) + thumb_rim_excess(x, y) - edge_roll(x, y)
+    rule = palm_triangle(x, y) + thumb_rim_excess(x, y) + palm_change(x, y) - edge_roll(x, y)
     return flank(np.c_[x, y], rule) + fill_edge_roll(x, y)
 
 
@@ -663,14 +807,17 @@ outline_z = outline_heights(outline_points)
 # On the left, the lip beside the little finger becomes one arch, which starts and ends as the lip did. It is as
 # close as it can be to the lip raised by PINKY_LIFT. The outline rises with it. On the right, the edge becomes one
 # smooth slope: the shelf tilts up about its back, and from its front a single curve runs past the thumbs down to
-# the palm's edge. The tilt is such that the edge rises by RIM_LIFT where it rises most. 0 turns all of this off.
+# the palm's edge. The tilt is such that the edge rises by RIM_LIFT where it rises most, or 0 if the curve alone rises
+# more. RIM_LIFT = 0 turns all of this off.
 RIM_LIFT = setting('RIM_LIFT', 2.0)
 PINKY_LIFT = setting('PINKY_LIFT', RIM_LIFT)  # the same for the arch: the less, the deeper it dips
 LIFT_FADE_FRONT = setting('LIFTFF', 30.0)  # lengths of the fades: behind the palm's crest,
 LIFT_FADE_BACK = setting('LIFTFB', 24.0)  # at the back corners of the main well,
 LIFT_FADE_SLOPE = setting('LIFTFS', 24.0)  # from the slope beside B (stage 07), which can't rise,
-LIFT_FADE_THUMBS = setting('LIFTFT', 12.0)  # and from the thumbs' outer edge inward
-lift_slope_corner = key_to_world(KEY['U2'], np.array([[-9.0, 9.0, 0.0]]))[0, :2]
+LIFT_FADE_THUMBS = setting('LIFTFT', 12.0)  # from the thumbs' outer edge inward, and beside them from the crest
+LIFT_MOST_TILT = 0.04  # the shelf can be tilted at least this much
+LIFT_REACH_FRONT = setting('LIFTRF', 6.0)  # the slope on the right ends at most this far in front of the thumbs
+lift_slope_corner = key_to_world(SLOPE_U2, np.array([[-9.0, 9.0, 0.0]]))[0, :2]
 on_pinky_lip_x = main_opening.bounds[0] + 0.25  # the lip beside the little finger is left of this
 
 
@@ -687,9 +834,11 @@ def find_side_slope():
     y, old_z = outline_points[on_right, 1][order], outline_z[on_right][order]
     start_y = float(thumb_opening.bounds[3]) + 10  # behind this, the edge is the shelf's
     start_z = np.interp(start_y, y, old_z)
-    # the slope ends where the shelf, tilted as little as it can be to clear the edge, would touch it
+    # The slope ends where the shelf, tilted as little as it can be to clear the edge, would touch it: beside the
+    # front of the thumbs. The palm's edge farther in front, however high, has no part in it.
     below_shelf = old_z - (start_z - SHELF_SLOPE_Y * (start_y - y))
-    tilts = np.where(y < start_y, below_shelf / (shelf_level_y - y), -np.inf)
+    beside_thumbs = (y < flank_back_y) & (y > flank_front_y - LIFT_REACH_FRONT)
+    tilts = np.where(beside_thumbs, below_shelf / (shelf_level_y - y), -np.inf)
     touch = int(np.argmax(tilts))
     touch_slope = float(np.gradient(old_z, y)[touch])
     on_curve = (y > y[touch]) & (y < start_y)
@@ -704,14 +853,15 @@ def find_side_slope():
         lift[on_curve] = curve(y[on_curve]) - old_z[on_curve]
         return lift
 
-    tilt = 0.0
-    lift = np.zeros(len(y))
-    if RIM_LIFT:
-        least, most = above(0).max(), above(4 * tilts[touch]).max()
-        if not least < RIM_LIFT < most:
-            sys.exit('RIM_LIFT must be 0, or between %.1f and %.1f' % (least, most))
-        tilt = brentq(lambda t: above(t).max() - RIM_LIFT, 0, 4 * tilts[touch])
-        lift = above(tilt)
+    # An edge far below the shelf needs no tilt to clear it
+    most_tilt = max(4 * tilts[touch], LIFT_MOST_TILT)
+    least, most = above(0).max(), above(most_tilt).max()
+    if not 0 <= RIM_LIFT < most:
+        sys.exit('side_lift is %g, but must be between 0 and %.1f' % (RIM_LIFT, most))
+    tilt = 0.0  # enough for a small RIM_LIFT: filling the edge's dip raises it by `least` already
+    if RIM_LIFT > least:
+        tilt = brentq(lambda t: above(t).max() - RIM_LIFT, 0, most_tilt)
+    lift = above(tilt) if RIM_LIFT else np.zeros(len(y))
     return y, old_z, lift, tilt
 
 
@@ -767,9 +917,10 @@ def rim_lift(points, old_z):
         side_lift(y),
     )
     lift = beside * lift * np.maximum(outer, front_lift_share(y))
-    # the thumbs' outer edge follows the slope exactly
+    # the thumbs' outer edge follows the slope exactly, behind the palm's crest
     to_slope = np.interp(y, side_y, side_old_z + side_above) - old_z
-    on_slope = outer * (y > CREST_Y) * bool(RIM_LIFT) * ramp_up((side_y[side_peak] + 6 - y) / 6)
+    on_slope = outer * ramp_up((y - CREST_Y) / LIFT_FADE_THUMBS) * bool(RIM_LIFT)
+    on_slope = on_slope * ramp_up((side_y[side_peak] + 6 - y) / 6)
     lift += on_slope * (to_slope - lift)
     return lift + pinky_side_lift(x, y)
 

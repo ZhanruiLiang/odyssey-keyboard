@@ -1,8 +1,9 @@
-"""display_plate.py [OUTDIR]: the logo plate, which closes the display window if you fit no display.
+"""display_plate.py [OUTDIR [SETTINGS.json]]: the logo plate, which closes the display window if you fit no display.
 
 Writes OUTDIR/display_plate_{L,R}.stl and .3mf (default: bin/case). A plate is a block that fills
 the window, with the word ODYSSEY engraved in it, on a wider flange that is glued in from below. The
-longer end of the flange goes to the back of the case.
+longer end of the flange goes to the back of the case. SETTINGS.json is the generator's: the flange
+fits the pocket that the case was made with.
 """
 
 import json
@@ -52,11 +53,8 @@ BLOCK_LENGTH, BLOCK_WIDTH = display['GLASS_LENGTH'], display['GLASS_WIDTH']
 BLOCK_HEIGHT = display['GLASS_HEIGHT']
 TOP = FLANGE_THICKNESS + BLOCK_HEIGHT
 # On the left plate the text runs from back to front, so the back is at -x.
-overhang = pocket_clearance - FLANGE_GAP  # how far the flange reaches past the size of the display's board
-FLANGE_BACK = -BLOCK_LENGTH / 2 - glass_start - overhang
-FLANGE_FRONT = board_length - glass_start - BLOCK_LENGTH / 2 + overhang
-FLANGE_LENGTH = FLANGE_FRONT - FLANGE_BACK
-FLANGE_WIDTH = board_width + 2 * overhang
+BOARD_BACK = -BLOCK_LENGTH / 2 - glass_start
+BOARD_FRONT = board_length - glass_start - BLOCK_LENGTH / 2
 
 
 def box(length, width, z0, z1):
@@ -64,13 +62,15 @@ def box(length, width, z0, z1):
     return m3.Manifold.cube([length, width, z1 - z0]).translate([-length / 2, -width / 2, z0])
 
 
-def make_body():
-    """The plate without its text. The order of the solids must stay: it decides the triangles."""
+def make_body(clearance=pocket_clearance):
+    """The plate without its text, for a pocket with this clearance around the board. The order of the solids must stay: it decides the triangles."""
     full = box(BLOCK_LENGTH, BLOCK_WIDTH, 0.0, TOP - CHAMFER)
     inset = box(BLOCK_LENGTH - 2 * CHAMFER, BLOCK_WIDTH - 2 * CHAMFER, 0.0, TOP)
     block = m3.Manifold.batch_hull([full, inset])
-    flange = box(FLANGE_LENGTH, FLANGE_WIDTH, 0.0, FLANGE_THICKNESS)
-    flange = flange.translate([(FLANGE_BACK + FLANGE_FRONT) / 2, 0, 0])
+    overhang = clearance - FLANGE_GAP  # how far the flange reaches past the size of the display's board
+    back, front = BOARD_BACK - overhang, BOARD_FRONT + overhang
+    flange = box(front - back, board_width + 2 * overhang, 0.0, FLANGE_THICKNESS)
+    flange = flange.translate([(back + front) / 2, 0, 0])
     return flange + block
 
 
@@ -138,8 +138,9 @@ def export(plate, outdir, name):
 
 def describe(plate, text):
     text_length, text_width = size(text)
+    x0, y0, _, x1, y1, _ = plate.bounding_box()
     return (
-        f'{FLANGE_LENGTH:.2f} x {FLANGE_WIDTH:.2f} x {TOP:.2f} mm'
+        f'{x1 - x0:.2f} x {y1 - y0:.2f} x {TOP:.2f} mm'
         f' (block {BLOCK_LENGTH:.2f} x {BLOCK_WIDTH:.2f} x {BLOCK_HEIGHT:.2f}),'
         f' text {text_length:.2f} x {text_width:.2f}, {len(text.geoms)} letters,'
         f' volume {plate.volume():.0f} mm3'
@@ -148,7 +149,11 @@ def describe(plate, text):
 
 def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, 'bin', 'case')
-    body = make_body()
+    settings = {}
+    if len(sys.argv) > 2:
+        with open(sys.argv[2]) as f:
+            settings = json.load(f)
+    body = make_body(settings.get('OLED_PC', pocket_clearance))
     # on the right half the keys are on the other side, so the text is turned round
     for half, turn in (('L', 0), ('R', 180)):
         text = shapely.affinity.rotate(make_text(), turn, origin=(0, 0))

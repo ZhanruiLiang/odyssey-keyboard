@@ -33,7 +33,40 @@ HEX_KEY_ROOM = setting('SPL_ACC', 14.0)  # room for a 2 mm hex key behind a bolt
 
 seam_along = np.array([1.0, 0.0])
 seam_across = np.array([0.0, 1.0])
-seam_origin = np.array([0.0, joined_opening.bounds[1] - SEAM_OFFSET])
+
+# ---- where the cut is
+# The cover's screws beside the cut are in ears of stage 17, which need room
+key_footprints = unary_union(plate_footprints)
+RAIL_GAP = 0.5  # between an ear and the rails
+# Distance from the cut to the middle of an ear, at least. It leaves room for the post, and for the
+# screw's countersink in the cover.
+SEAM_EAR_DISTANCE = max(POST_D / 2 + 0.5, COVER_CLEARANCE / 2 + COUNTERSINK_D / 2 + COUNTERSINK_RIM)
+SEAM_EAR_REACH = 15.0  # an ear further than this from the cut doesn't hold the cover there
+OBSTACLES = {
+    'key footprints': key_footprints.buffer(HOLDER_WALL, join_style=1),
+    'controller rails': rails_plan.buffer(RAIL_GAP),
+    'PCB plan': flex_plan,
+    'FFC': unary_union([plan for _, plan, _ in cable_channels]),
+}
+
+
+def post_plan(point):
+    return Point(point).buffer(POST_D / 2)
+
+
+def seam_y():
+    """y of the cut: SEAM_OFFSET in front of the openings, or further if the ear beside the thumbs needs it."""
+    y = joined_opening.bounds[1] - SEAM_OFFSET
+    ring = [ear_ring.interpolate(t) for t in np.arange(0, ear_ring.length, 0.5)]
+    places = [p for p in ring if p.x > 0 and abs(p.y - y) < SEAM_EAR_REACH]
+    clear = [
+        p.y for p in places if not any(post_plan(p).intersects(q) for q in OBSTACLES.values())
+    ]
+    return min(y, max(clear) - SEAM_EAR_DISTANCE - 1e-6) if clear else y
+
+
+seam_origin = np.array([0.0, seam_y()])
+SEAM_OFFSET = round(joined_opening.bounds[1] - seam_origin[1], 6)
 FAR = 600.0  # longer than the case
 
 

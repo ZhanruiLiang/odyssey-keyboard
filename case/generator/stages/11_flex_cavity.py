@@ -315,19 +315,29 @@ print(
 # ---------------------------------------------------------------- corner ears
 # The case has ears at its two back corners, the palm rest at its two front ones. Stage 17 adds two
 # more to each, beside the seam between them.
+# Seen from above, an ear lies where a line from the outline's sharp corner crosses the ring. So it
+# follows its corner. The angles are the lines' directions, in degrees.
+back_pinky, _, back_inner, _, front_inner, front_pinky = sharp_outline.exterior.coords[:-1]
 CORNERS = [
-    ('back-pinky', (-79.6, 55.0)),
-    ('back-inner', (97.3, 70.9)),
-    ('front-inner', (65.3, -103.6)),
-    ('front-pinky', (-73.4, -104.2)),
+    ('back-pinky', back_pinky, -67.0),
+    ('back-inner', back_inner, -114.38),
+    ('front-inner', front_inner, 137.51),
+    ('front-pinky', front_pinky, 41.76),
 ]
 ear_ring = case_outline.buffer(-EAR_INSET, join_style=1).exterior
-corner_ears = [
-    (name, np.array(ear_ring.interpolate(ear_ring.project(Point(corner))).coords[0]))
-    for name, corner in CORNERS
-]
+
+
+def corner_ear(corner, angle):
+    """The position of the ear in a corner."""
+    corner, direction = Point(corner), np.radians(angle)
+    far = (corner.x + 300 * np.cos(direction), corner.y + 300 * np.sin(direction))
+    crossings = ear_ring.intersection(LineString([corner, far]))
+    return np.array(shapely.ops.nearest_points(corner, crossings)[1].coords[0])
+
+
+corner_ears = [(name, corner_ear(corner, angle)) for name, corner, angle in CORNERS]
 # where the inside is open from below, so that a bolt can be reached
-open_interior_plan = case_outline.buffer(-(COVER_INSET + LEDGE_WIDTH), join_style=1).difference(
+open_interior_plan = case_outline.buffer(-BOTTOM_INSET, join_style=1).difference(
     joined_opening.buffer(WELL_WALL, join_style=1)
 )
 

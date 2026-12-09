@@ -78,6 +78,7 @@ EAR_NORTH = -0.85
 
 NECK_WIDTH = 12.0  # wide, for many tracks; that makes it no harder to bend
 BRIDGE_WIDTH = 8.0
+BRIDGE_OVERHANG = 0.12  # share of a bridge's width that may stick out past the side of an island
 BRIDGE_C4_C5_WIDTH = 12.5  # carries the c5 / c6 nets to the c3 strip
 ARM_WIDTH = 7.0  # leaves room for c6's front lip
 ARM_Y = 3.5  # where the arm leaves c5r3
@@ -142,6 +143,11 @@ def island_outline():
             (ISLAND_WEST, ISLAND_NORTH),
         ]
     )
+
+
+def overhang(y, width):
+    """How much of a bridge whose middle is at y sticks out past the north or south end of an island."""
+    return max(y + width / 2 - ISLAND_NORTH, ISLAND_SOUTH - (y - width / 2), 0.0)
 
 
 def ear_outline():
@@ -237,10 +243,19 @@ class KeyTree:
         self.joints.append(Joint('loop', a, b, self.attach(a, b, self.midpoint(a, b))))
 
     def add_bridge(self, a, b, y_a, width=BRIDGE_WIDTH):
-        """Add a bridge from the side of key a, at y_a, straight across to b."""
+        """Add a bridge from the side of key a, at y_a, straight across to b. If it would miss much of b,
+        both ends share that.
+        """
         sign = self.x_sign(a, b)
-        end_a = self.frames[a] @ np.array([island_edge(sign), y_a, 0, 1])
-        y_b = (np.linalg.inv(self.frames[b]) @ end_a)[1]
+
+        def across(y):
+            end = self.frames[a] @ np.array([island_edge(sign), y, 0, 1])
+            return end, (np.linalg.inv(self.frames[b]) @ end)[1]
+
+        y_b = across(y_a)[1]
+        missing = max(overhang(y_b, width) - BRIDGE_OVERHANG * width, 0.0)
+        y_a -= math.copysign(missing / 2, y_b)
+        end_a, y_b = across(y_a)
         end_b = self.frames[b] @ np.array([island_edge(-sign), y_b, 0, 1])
         length = float(np.linalg.norm(end_b[:3] - end_a[:3]))
         pivot = (end_a[:3] + end_b[:3]) / 2
@@ -678,4 +693,7 @@ def strip_parts(layout):
 if __name__ == '__main__':
     problems = [problem for side in sys.argv[1:] or ['L', 'R'] for problem in build(side)]
     if problems:
-        sys.exit('the board layout has problems, listed above: it cannot be made')
+        sys.exit(
+            'the key-well board cannot be made, for the reasons above: bring the options of [layout] in '
+            'odyssey.toml closer to their defaults'
+        )

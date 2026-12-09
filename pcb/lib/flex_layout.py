@@ -32,7 +32,7 @@ MAX_SLIVER_AREA = 4.0  # mm2: smaller holes between joints and islands are fille
 # retention lips, held by ledges in the case: width, overhang past the edge, keep-out margin around it
 LIP_W, LIP_OUT, LIP_KEEP = 4.0, 1.5, 0.5
 
-PARALLEL = 1e-9  # planes are parallel if the sine of their angle is below this
+PARALLEL = 1e-6  # planes are parallel if the sine of their angle is below this
 S_BEND_EXCESS = 0.617  # a joint bent into an S is longer by this * step^2 / length
 MIRROR_X = np.diag([-1.0, 1, 1, 1])
 
@@ -107,24 +107,27 @@ def rotation_about(axis, angle, point):
 
 def hinge_axis(a, b):
     """Direction of the line where two pieces' planes meet, and the sine of the angle between them.
+    Parallel planes don't meet: then the line across the middle between the pieces counts.
     """
     axis = np.cross(b[:3, 2], a[:3, 2])
     sine = np.linalg.norm(axis)
-    if sine >= PARALLEL:
-        axis = axis / sine
-    return axis, sine
+    if sine < PARALLEL:
+        axis = np.cross(a[:3, 2], b[:3, 3] - a[:3, 3])
+    return axis / np.linalg.norm(axis), sine
 
 
 def hinge_point(a, b):
     """The point on that line that is closest to both."""
-    axis, _ = hinge_axis(a, b)
+    axis, sine = hinge_axis(a, b)
     normal_a, normal_b = a[:3, 2], b[:3, 2]
     origin_a, origin_b = a[:3, 3], b[:3, 3]
-    planes = np.array([normal_a, normal_b, axis])
-    distances = np.array(
-        [normal_a @ origin_a, normal_b @ origin_b, axis @ (origin_a + origin_b) / 2]
-    )
-    return np.linalg.solve(planes, distances)
+    middle = (origin_a + origin_b) / 2
+    if sine < PARALLEL:
+        point = middle
+    else:
+        planes = np.array([normal_a, normal_b, axis])
+        point = np.linalg.solve(planes, [normal_a @ origin_a, normal_b @ origin_b, axis @ middle])
+    return point
 
 
 def unfold(a, b, pivot=None):

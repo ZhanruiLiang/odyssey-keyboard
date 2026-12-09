@@ -78,6 +78,9 @@ if SETTINGS.get('FLEXDUMP'):
 
 
 # ---------------------------------------------------------------- boards inside the case
+MAX_BOARD_OVERLAP = 0.5  # mm3
+
+
 def exact_board(kid, pieces):
     return board_slab(kid, piece_to_local(kid, pieces[kid]), -BOARD_HALF, BOARD_HALF)
 
@@ -104,10 +107,16 @@ def overlap_with_case(pieces, layouts):
 
 
 def report_boards_in_case():
+    overlap = overlap_with_case(left_flat_pieces, (well_layout, thumb_layout))
     print(
         'flex check: by side: left boards: exact board in the case %.3f mm3, board + sockets less holders'
-        ' / clips %.3f mm3' % overlap_with_case(left_flat_pieces, (well_layout, thumb_layout))
+        ' / clips %.3f mm3' % overlap
     )
+    if overlap[1] > MAX_BOARD_OVERLAP:
+        sys.exit(
+            'the circuit boards do not fit: %.1f mm3 of them is inside the case. A smaller skin_min or keycap_height'
+            ' makes room, and so does [layout] closer to the defaults.' % overlap[1]
+        )
     if right_flat_pieces:
         print(
             'flex check: by side: right boards (mirrored, = in the right case): exact board in the case'

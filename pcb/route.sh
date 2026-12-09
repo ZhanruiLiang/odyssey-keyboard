@@ -36,7 +36,7 @@ rm -f "$routes_json" # never import the routes of an earlier board
 # the router and its repair need no KiCad, so no lock
 export PF_RES=${PF_RES:-0.05} PF_MARGIN=${PF_MARGIN:-0.02} PF_DEADLINE=${PF_DEADLINE:-$deadline}
 if timeout $route_timeout "$PCB/capped.sh" $PY -u "$router/route_pf.py" "$board_json" "$routes_json" \
-    --iters "${ITERS:-60}" ${RESUME:+--resume} > "$route_log" 2>&1; then
+    --iters "${ITERS:-200}" ${RESUME:+--resume} > "$route_log" 2>&1; then
     echo "$side: routed"
 else
     echo "$side: router incomplete"

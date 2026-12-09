@@ -50,8 +50,8 @@ def top_height(xy):
     """The top's height at some points, before its edges are rounded.
 
     Near a lip, the solved top is corrected to the lip's exact height. Also, edgeband.py rounds
-    every lip fully. Where the lip near B should keep only part of its round (stage 07), the rest is
-    added here in advance.
+    every lip fully. Where a lip should keep only part of its round (stage 07), the rest is added
+    here in advance.
     """
     z = top_spline.ev(xy[:, 1], xy[:, 0])
     lip_dist = shapely.distance(joined_opening.exterior, shapely.points(xy[:, 0], xy[:, 1]))
@@ -61,11 +61,12 @@ def top_height(xy):
         fade = smoothstep(np.clip(lip_dist[near_lip] / OPENING_ROUND, 0, 1))
         z[near_lip] += (rim_z[j] - top_spline.ev(rim_points[j, 1], rim_points[j, 0])) * (1 - fade)
     on_slope = beside_b_slope(xy) & near_lip | in_b_slope(xy)
+    kept_share = rim_lip_share[rim_tree.query(xy)[1]]
     if on_slope.any():
-        lost_share = 1 - rim_round_share[rim_tree.query(xy[on_slope])[1]]
-        unkept_round = roll(lip_dist[on_slope], OPENING_ROUND) * lost_share
-        z[on_slope] = b_slope_top(xy[on_slope], z[on_slope]) + unkept_round
-    return z + c6_lip_ease(xy)
+        slope_share = rim_round_share[rim_tree.query(xy[on_slope])[1]]
+        kept_share[on_slope] = np.minimum(kept_share[on_slope], slope_share)
+        z[on_slope] = b_slope_top(xy[on_slope], z[on_slope])
+    return z + roll(lip_dist, OPENING_ROUND) * (1 - kept_share) + c6_lip_ease(xy)
 
 
 # ---------------------------------------------------------------- mesh points
@@ -148,6 +149,13 @@ def shell_grid():
 
 # ---------------------------------------------------------------- the shell
 shell_verts, shell_faces = build_top(
-    case_outline, [joined_opening], top_height, OUTER_ROUND, OPENING_ROUND, shell_grid(), FINE_STEP
+    case_outline,
+    [joined_opening],
+    top_height,
+    OUTER_ROUND,
+    OPENING_ROUND,
+    shell_grid(),
+    FINE_STEP,
+    EDGE_STEP,
 )
 shell = solid_from_mesh(shell_verts, shell_faces)

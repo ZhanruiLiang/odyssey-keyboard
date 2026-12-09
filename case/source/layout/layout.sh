@@ -4,12 +4,11 @@
 #   base_keyframes.json  measured base layout: 4x6 well + 5th row + inner column c6 + thumbs (see the
 #                        README)
 #   shape.py   column shape: pinky slide, top-row curl, roll of c4 / c5 / c6 into the well, c6 lifted
-#              to c5's plane
+#              to c5's plane and clear of c5
+#   row5.py    c2r4 / c3r4 one arc step below their column's r3 key; stops if well keys are too close
 #   thumbs.py  thumb cluster: T3 / T2 / N side by side, U2 / U3 behind T2 / N
-#   row5.py    c2r4 / c3r4 one arc step below their column's r3 key
 # PY: python with numpy, scipy, manifold3d (default python3).
-# Column curl / roll: CURL_C0C1, CURL_C4, CURL_C5, ROLL_C4, ROLL_C5, C6_COUNTER (shape.py;
-# odyssey.toml [layout] sets them).
+# odyssey.toml [layout] sets the environment variables for shape.py and thumbs.py.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -24,6 +23,6 @@ step() {
 }
 
 step shape.py "$OUT/shaped.json"
-step thumbs.py "$OUT/shaped.json" "$OUT/with_thumbs.json"
-step row5.py "$OUT/with_thumbs.json" "$OUT/keyframes.json"
+step row5.py "$OUT/shaped.json" "$OUT/with_row5.json"
+step thumbs.py "$OUT/with_row5.json" "$OUT/keyframes.json"
 echo "wrote $OUT/keyframes.json"

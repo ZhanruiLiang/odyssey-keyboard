@@ -1,13 +1,15 @@
 """shape.py OUT.json: shape the columns of the measured base layout (base_keyframes.json).
 
 In order: the pinky columns c0 and c1 slide toward the user; the top rows of some columns curl up;
-c4 and c5 roll into the well; and the inner column c6 rolls along and is set to c5's plane. Prints
-the moved keys that came too close to another one.
+c4 and c5 roll into the well; and the inner column c6 rolls along, is set to c5's plane, and moves
+away from c5 if it came too close.
 
 Environment, in degrees (odyssey.toml [layout] sets them):
-  CURL_C0C1, CURL_C4, CURL_C5    curl: half of it at each gap between the rows 2, 1 and 0
+  CURL_C0C1, CURL_C2C3, CURL_C4, CURL_C5    curl: half of it at each gap between the rows 2, 1 and 0
   ROLL_C4, ROLL_C5               roll
   C6_COUNTER                     how much of c5's roll c6 takes back
+and in mm:
+  PINKY_STAGGER                  how much further the pinky columns slide
 """
 
 import json
@@ -30,6 +32,8 @@ def setting(name, default):
 CURL = {  # by column
     0: setting('CURL_C0C1', 10.0),
     1: setting('CURL_C0C1', 10.0),
+    2: setting('CURL_C2C3', 0.0),
+    3: setting('CURL_C2C3', 0.0),
     4: setting('CURL_C4', 5.0),
     5: setting('CURL_C5', 10.0),
     6: setting('CURL_C5', 10.0),
@@ -37,16 +41,16 @@ CURL = {  # by column
 ROLL = {4: setting('ROLL_C4', 5.0), 5: setting('ROLL_C5', 10.0)}
 C6_COUNTER = setting('C6_COUNTER', 10.0)
 # The pinky slides until the top rim of c1r1 is this far above the bottom rim of c2r1, mm
-PINKY_RIM_OFFSET = 1.5
+PINKY_RIM_OFFSET = 1.5 - setting('PINKY_STAGGER', 0.0)
 # c6 moves along c5's normal, but with this share of its y: all of it closes c6's rows, none of it
 # brings c6r0 too close to c5r0
 C6_LIFT_Y_SHARE = 0.5
+C6_MOVE_STEP, C6_MAX_MOVE = 0.05, 4.0  # mm
 
 ROWS = range(5)
 C6_ROWS = range(3)
 CAP_Z, CAP_HALF = envelopes.CAP_REST_Z, envelopes.HALF_1U  # the lower edges of the caps are closest to each other
 RIM_Y = 7.0  # mm from the middle of a key to the edge of its switch hole
-MIN_CAP_GAP, MIN_SOCKET_GAP = 0.5, 0.3
 NEGLIGIBLE = 1e-9
 
 
@@ -164,6 +168,28 @@ def lift_c6(frames, row):
     frames[key][:3, 3] -= height_over_c5(frames, row) / (direction @ c5_normal) * direction
 
 
+def clear_c6(frames):
+    """Move c6 sideways, away from c5, until its keys are far enough from c5's."""
+
+    def moved(distance):
+        result = {row: frames[name(6, row)].copy() for row in C6_ROWS}
+        for row in C6_ROWS:
+            result[row][:3, 3] += distance * frames[name(5, row)][:3, 0]
+        return result
+
+    c5 = [envelopes.KeySolids(frames[name(5, row)]) for row in ROWS if name(5, row) in frames]
+
+    def clear(distance):
+        c6 = [envelopes.KeySolids(frame) for frame in moved(distance).values()]
+        return all(envelopes.far_enough(a, b) for a in c5 for b in c6)
+
+    distance = 0.0
+    while not clear(distance) and distance < C6_MAX_MOVE:
+        distance += C6_MOVE_STEP
+    for row, frame in moved(distance).items():
+        frames[name(6, row)] = frame
+
+
 def shaped(base, pinky_shift):
     """The shaped frames."""
     frames = {key: frame.copy() for key, frame in base.items()}
@@ -179,7 +205,7 @@ def shaped(base, pinky_shift):
 
 
 def solve_pinky_shift(base):
-    low, high = 0.0, 12.0
+    low, high = -10.0, 25.0
     for _ in range(40):
         middle = (low + high) / 2
         if pinky_rim_offset(shaped(base, middle)) > PINKY_RIM_OFFSET:
@@ -189,25 +215,6 @@ def solve_pinky_shift(base):
     return (low + high) / 2
 
 
-# ---------------------------------------------------------------- report
-def report_conflicts(frames, moved):
-    """Print the moved keys that are too close to another key."""
-    solids = {}
-    for key, frame in frames.items():
-        is_long = key in ('T3', 'T2', 'N')
-        half_y = envelopes.HALF_1_25U if is_long else envelopes.HALF_1U
-        solids[key] = envelopes.KeySolids(frame, half_y)
-    conflicts = []
-    for a in moved:
-        for b in frames:
-            distance = np.linalg.norm(frames[a][:3, 3] - frames[b][:3, 3])
-            if b != a and distance <= 40:
-                cap, socket = envelopes.clearances(solids[a], solids[b])
-                if cap < MIN_CAP_GAP or socket < MIN_SOCKET_GAP:
-                    conflicts.append((a, b, round(cap, 2), round(socket, 2)))
-    print('CONFLICTS (key, key, gap of caps, gap of sockets):', conflicts or 'none')
-
-
 # ---------------------------------------------------------------- main
 def main():
     target = sys.argv[1]
@@ -215,8 +222,8 @@ def main():
         layout = json.load(f)
     base = {key['id']: np.array(key['matrix']) for key in layout['keys']}
     frames = shaped(base, solve_pinky_shift(base))
+    clear_c6(frames)
     moved = [key for key in frames if np.abs(frames[key] - base[key]).max() > 1e-7]
-    report_conflicts(frames, moved)
 
     for key in layout['keys']:
         if key['id'] in moved:

@@ -105,9 +105,13 @@ def height_field_of(solid):
     return z, n
 
 
-full_skin = offset_down(visible_top, TOP_T)
+# The walls have their own thickness, so the top's is measured without what is outside the outline.
+full_skin = offset_down(np.where(in_outline_fine, visible_top, np.inf), TOP_T)
+clear_of_walls = minimum_filter(in_outline_fine, footprint=disc(OUTER_WALL_T)[0], mode='nearest')
+full_skin[~clear_of_walls] = -TOP_T
 # The lowest of the neighbouring squares, so that the skin keeps SKIN_MIN between grid points too.
 thin_skin = minimum_filter(grey_erosion(visible_top, **ball(SKIN_MIN)), size=3, mode='nearest')
+full_skin = np.minimum(full_skin, thin_skin)
 parts_z, sample_count = height_field_of(board_parts())
 # the gap, plus a bit because positions were rounded to grid squares
 near_parts = disc(SKIN_BOARD_GAP + FINE_STEP * 0.75)[0]
@@ -138,9 +142,9 @@ print(
 )
 
 # ---------------------------------------------------------------- the interior
-cover_opening = case_outline.buffer(-(COVER_INSET + LEDGE_WIDTH), join_style=1)
+cover_opening = case_outline.buffer(-BOTTOM_INSET, join_style=1)
 # it slopes up to the wall at 45 degrees, to print without support
-ledge_z = COVER_T + LEDGE_HEIGHT + np.maximum(COVER_INSET + LEDGE_WIDTH - outline_dist, 0.0)
+ledge_z = COVER_T + LEDGE_HEIGHT + np.maximum(BOTTOM_INSET - outline_dist, 0.0)
 inside_walls = prism(cover_opening, COVER_T - 0.1, 300) + (
     prism(case_outline.buffer(-OUTER_WALL_T, join_style=1), COVER_T + LEDGE_HEIGHT, 300)
     - height_field_solid(np.minimum(ledge_z, 290.0), -2.0)

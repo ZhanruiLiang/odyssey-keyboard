@@ -4,6 +4,7 @@
                     it by height: above 6.0 is the stem, below -5.0 are the pins.
   keycap.stl        a normal (1u) keycap
   keycap_1.25u.stl  the longer keycap of the thumb keys T2, T3 and N
+  keycap_1.5u.stl   the same, for thumb_key_size = 1.5
 
 In mm. Not for printing.
 """
@@ -109,7 +110,8 @@ def main():
     shells = [to_trimesh(shell) for shell in make_switch()]
     trimesh.util.concatenate(shells).export(os.path.join(out, 'switch.stl'))
     to_trimesh(make_keycap(1.0)).export(os.path.join(out, 'keycap.stl'))
-    to_trimesh(make_keycap(1.25)).export(os.path.join(out, 'keycap_1.25u.stl'))
+    for size in (1.25, 1.5):
+        to_trimesh(make_keycap(size)).export(os.path.join(out, 'keycap_%gu.stl' % size))
     print('wrote', out)
 
 

@@ -1,6 +1,7 @@
 # Settings for `python -m odyssey build`. Every value here is the default: delete a line to go back to it.
 # To keep several versions, copy this file and pass the copy with --config FILE.
-# An extreme value can make the build fail. The error usually names the rule it broke.
+# An impossible value is refused at once. An extreme one can make the build fail: the error usually names the rule it
+# broke.
 
 [output]
 format = "3mf"            # "stl", "obj" or "ply" writes the case parts in that format as well as 3MF
@@ -8,7 +9,7 @@ halves = ["L", "R"]       # which halves of the case to write: left, right or bo
 
 [case]
 # -- key well and lips
-key_clearance = 1.0       # mm   gap between each keycap and the edge of its key opening
+key_clearance = 1.0       # mm   gap between each keycap and the edge of its key opening, up to 2
 keycap_height = 16.0      # mm   height of the keycap space kept free above each switch plate
 # A plate is the flat surface that a key's switch clips into. A lip is the edge of the case around the keys.
 rim_side = 4.5            # mm   height of the side lips above the plates
@@ -17,22 +18,29 @@ rim_back = 5.0            # mm   height of the back lip (number row) above the p
 rim_thumb = 2.5           # mm   height of the lip around the thumb keys above their plates
 side_lift = 2.0           # mm   how much higher the left and right sides of the case are than those lips, to hide more
                           #      of the switches. The palm, the front and the back stay as they are. 0: not raised
+                          #      (with less than about 1.3, the right side still rises by 1.3: that makes it smooth)
 
 # -- outline
-back_margin = 9.0         # mm   case strip behind the number-row keycaps (at its thinnest point)
+back_margin = 9.0         # mm   case strip behind the middle of the number-row keycaps, where it is thinnest: about 7 or
+                          #      more. Behind a cap's corners it can be 1.5 thinner
 pinky_margin = 11.0       # mm   case strip beside the pinky column
-thumb_margin = 10.0       # mm   case strip outside the thumb cluster
-corner_radius = 20.0      # mm   radius of the back corners of the outline
+thumb_margin = 10.0       # mm   case strip outside the thumb cluster, up to 13
+corner_radius = 20.0      # mm   radius of the back corners of the outline. Above about 25, the back moves out to make room for
+                          #      the controller; 38 at most
 palm_corner_radius = 25.0 # mm   radius of the front-pinky palm corner (the front-inner corner is 1.25 x this)
 top_edge_round = 2.5      # mm   round on the outer top edge
 opening_edge_round = 1.5  # mm   round on the edges of the key openings
 
 # -- palm rest
 palm_length = 85.0        # mm   palm rest length in front of the lowest key
-palm_apex_height = 30.0   # mm   palm height at its highest point (in front of the main thumb key)
-palm_front_height = 18.0  # mm   palm height at the front edge, under the apex
-palm_front_pinky_height = 11.5  # mm   palm height at the front-pinky corner
-split_offset = 7.0        # mm   distance from the key openings forward to the seam between case and palm rest
+palm_apex_height = 45.3   # mm   palm height at its highest point (in front of the main thumb key): 43.9 to 47.8
+palm_apex_offset = -9.5   # mm   how far the palm's ridge, which starts at that point, is to the inner side of the middle of the
+                          #      main thumb key (below 0: to the pinky side): -25 to 10
+palm_inner_slope = 8.0    # deg  how steeply the front half of the palm falls from that ridge to the inner side: 3 to 12. Nearer
+                          #      to the thumbs, it follows the edge of their opening
+palm_front_height = 28.7  # mm   palm height at the front edge, under the apex
+palm_front_pinky_height = 20.4  # mm   palm height at the front-pinky corner
+split_offset = 7.0        # mm   distance from the key openings forward to the seam between case and palm rest, at least
 split_chamfer = 0.8       # mm   45 deg chamfer on both visible edges of the seam
 nut_width = 5.7           # mm   width of the pockets for the palm rest's M3 nuts (nut 5.5 + gap 0.2)
 
@@ -67,7 +75,7 @@ usb_cable_bend_radius = 10.0  # mm   how tightly the USB cable can bend between 
 
 # -- display window
 display_window = true     # a window for the 0.91" 128x32 OLED display
-display_wall_margin = 10.1  # mm   from the rounded edge of the inner side wall to the window
+display_wall_margin = 10.1  # mm   from the rounded edge of the inner side wall to the window (by default 0.9 to 13.9)
 
 # -- build
 surface_resolution = 0.3  # mm   grid step of the top surface (smaller: finer and slower)
@@ -76,18 +84,28 @@ flex_renders = true       # write flexcav_sections.png and flexcav_bottom.png, p
 
 [case.advanced]
 # Any other setting in case/generator/stages/, by the name it has there in setting('NAME', default). Nothing checks
-# these. Example:
+# if the values make sense. Example:
 # RCVX = 2.0              # mm   corner radius of the key openings
 
 [layout]
-# Where the keys are. Columns are c0 (little finger) to c6 (inner). To apply a change:
-#   1. python tools/assets.py inputs    the new layout, and the switch holders (needs holder_generator)
-#   2. python -m odyssey build pcb      the boards
+# Where the keys are. Columns are c0 (little finger) to c6 (inner). Moved keys need new boards: ordered ones don't fit.
+# To apply a change (until then, the build warns you and keeps the old layout):
+#   1. python tools/assets.py inputs    the new layout, and the switch holders
+#   2. python -m odyssey build pcb      the boards (about 2 h)
 #   3. python -m odyssey build case
+# If keys get too close or the boards can't be made, these stop: try values nearer to the default. To go back, undo the
+# change here, then: git restore case/generator/data pcb bin/pcb
 curl_c0_c1 = 10.0         # deg  how far the top keys of c0 and c1 curl up towards you
+curl_c2_c3 = 0.0          # deg  the same for c2 and c3
 curl_c4 = 5.0             # deg  the same for c4
 curl_c5 = 10.0            # deg  the same for c5 and c6
 roll_c4 = 5.0             # deg  sideways tilt of column c4 into the well
 roll_c5 = 10.0            # deg  the same for c5
 c6_counter_roll = 10.0    # deg  how much of c5's tilt is taken back for c6
-holder_generator = ""     # folder of the program that makes the switch holders (not part of this repository)
+pinky_stagger = 0.0       # mm   how much further c0 and c1 sit towards you (below 0: away from you)
+thumb_key_size = 1.25     # u    length of the three lower thumb keys: 1, 1.25 or 1.5. Buy 6 keycaps of that size
+thumb_spacing = 1.0       # mm   gap between the holders of those keys
+thumb_curve = 5.0         # deg  how much more each of them slopes down to the inner side than the one before
+upper_thumb_tilt = 4.0    # deg  how much the two upper thumb keys tilt towards you
+upper_thumb_height = 3.0  # mm   how much higher they are than the keys in front of them
+thumb_distance = 0.0      # mm   how much further the thumb keys sit from the key well. 0 is as close as they fit

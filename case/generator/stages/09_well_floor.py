@@ -59,6 +59,7 @@ FILLET_GAP_SHARE = setting('FK', 0.45)  # or over this share of the gap between 
 # Surfaces that end at the opening's wall reach this far into it. "The shell with the floor in it",
 # below, says why.
 WALL_EPSILON = setting('EPSW', 0.05)
+SWITCH_ROOM_WALL = setting('SWRW', 1.3)  # see switch_rooms
 
 floor_domain = unary_union([main_opening, joined_opening]).buffer(FLOOR_REACH, join_style=1)
 if floor_domain.geom_type != 'Polygon':
@@ -126,7 +127,8 @@ def plane_z(key_index, xy):
 def plate_footprint(key):
     """The outline of a key's whole plate, seen from above."""
     hy = 9.0 * key['u']
-    corners = np.array([[-9, -hy, 0], [9, -hy, 0], [9, hy, 0], [-9, hy, 0]])
+    left = -9 - U2_EXTENSION if key['id'] == 'U2' else -9
+    corners = np.array([[left, -hy, 0], [9, -hy, 0], [9, hy, 0], [left, hy, 0]])
     return orient(Polygon((np.c_[corners, np.ones(4)] @ key['M'].T)[:, :2]), 1.0)
 
 
@@ -683,7 +685,7 @@ CORNER_GRID = setting('BSHG', 0.06)
 
 def find_shared_ring():
     """The shell's points along the opening's edge, and which of them the floor uses too."""
-    ring_xy = sample_ring(joined_opening, FINE_STEP * 0.5)
+    ring_xy = sample_ring(joined_opening, EDGE_STEP)
     nearest_ring = rim_tree.query(ring_xy)[1]
     shared = rim_at_b_slope[nearest_ring] & (rim_round_share[nearest_ring] < 0.98)
     shared &= (slope_edge_offset(ring_xy) < 7.0) & (ring_xy[:, 1] < 20.2)
@@ -755,6 +757,7 @@ def plate_ring(region):
     return np.asarray(points)
 
 
+EDGE_SLIVER = 0.01  # mm
 domain_rings = [sampled_ring(floor_domain.exterior)]
 mesh_input = []  # groups of points
 mesh_edges = []  # edges between them
@@ -820,6 +823,10 @@ centres = floor_xy[floor_triangles].mean(1)
 for i, region in enumerate(plate_regions):
     plate_of_triangle[in_region(region, centres)] = i
 all_on_plate = (plate_of_vertex[floor_triangles] == plate_of_triangle[:, None]).all(1)
+# the points along a plate's edge cut its corners a little: a sliver there is beside the plate, not on it
+for k in np.nonzero((plate_of_triangle >= 0) & ~all_on_plate)[0]:
+    if plate_regions[plate_of_triangle[k]].exterior.distance(Point(centres[k])) < EDGE_SLIVER:
+        plate_of_triangle[k] = -1
 if not ((plate_of_triangle < 0) | all_on_plate).all():
     sys.exit('plate triangle with a vertex off its plate')
 
@@ -994,6 +1001,10 @@ JOIN_WIDTH = setting('BSJW', 1.2)
 JOIN_SOFTNESS = setting('BSJL', 0.6)
 
 step_end = on_step & (corner_distance < CORNER_RADIUS + 1.0)
+if not step_end.any():
+    sys.exit(
+        'there is no step left between c5r2 and c6r2, which the case needs: use a larger c6_counter_roll in [layout]'
+    )
 step_end_y = y_v[step_end].min()
 c5_edge_x = plate_corners('c5r2')[1][0]
 
@@ -1188,7 +1199,7 @@ floor_solid = build_floor_solid()
 # The shell's wall follows the opening's edge only to within a few microns. Anything that ends
 # exactly at the edge would leave paper-thin films. So what is added reaches WALL_EPSILON into the
 # wall, and what is cut reaches WALL_EPSILON into the opening.
-wall_deviation = Polygon(sample_ring(joined_opening, FINE_STEP * 0.5)).hausdorff_distance(joined_opening)
+wall_deviation = Polygon(sample_ring(joined_opening, EDGE_STEP)).hausdorff_distance(joined_opening)
 print(
     '  shell wall vs openM: max deviation %.4f mm, faces kept EPSW %.2f mm off it'
     % (wall_deviation, WALL_EPSILON)
@@ -1216,7 +1227,7 @@ controller_room_top = max(controller_box_z1, setting('CTRL_TOP', 23.3))
 def switch_cavity(index):
     """The space to cut out below a key's plate for its switch."""
     key = KEYS[index]
-    half_length = 9.0 * (1.25 if key['u'] > 1.01 else 1.0)
+    half_length = 9.0 * key['u']
     box = m3.Manifold.cube([18 - 0.04, 2 * half_length - 0.04, 13.01])
     box = box.translate([-9 + 0.02, -half_length + 0.02, -13.0]).transform(key['M'][:3, :4])
     return box ^ prism(own_plate(index), -50, 300)
@@ -1226,13 +1237,12 @@ def load_holders():
     """Read the switch holders from the CAD file."""
     holders = []
     for solid in bd.import_step(data_path('holders_L.step')).solids():
-        if solid.volume <= 1000:  # the larger solids in it are not holders
-            with tempfile.TemporaryDirectory() as folder:
-                path = os.path.join(folder, 'h.stl')
-                bd.export_stl(solid, path, tolerance=0.01, angular_tolerance=0.2)
-                holder = trimesh.load(path)
-            holder.merge_vertices()
-            holders.append(solid_from_mesh(holder.vertices, holder.faces))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'h.stl')
+            bd.export_stl(solid, path, tolerance=0.01, angular_tolerance=0.2)
+            holder = trimesh.load(path)
+        holder.merge_vertices()
+        holders.append(solid_from_mesh(holder.vertices, holder.faces))
     return holders
 
 
@@ -1249,9 +1259,27 @@ def clip_holder(holder, open_well):
     return m3.Manifold.batch_boolean(pieces or [m3.Manifold()], m3.OpType.Add)
 
 
+def switch_rooms(open_well):
+    """The space for the switches themselves, inside their holders.
+
+    The cavities stop straight below the edge of the plate. Under a steep plate, that leaves a wedge of
+    the case in the way of the switch. This clears it, but leaves SWITCH_ROOM_WALL to every visible face.
+    """
+    rooms = []
+    for key in KEYS:
+        room = m3.Manifold.cube([14.1, 14.1, 5.0]).translate([-7.05, -7.05, -5.0])
+        rooms.append(room.transform(key['M'][:3, :4]))
+    rooms = m3.Manifold.batch_boolean(rooms, m3.OpType.Add)
+    for direction in np.ndindex(3, 3, 3):
+        shift = np.array(direction) - 1.0
+        if shift.any():
+            rooms = rooms - open_well.translate(list(SWITCH_ROOM_WALL * shift / np.linalg.norm(shift)))
+    return rooms
+
+
 switch_cavities = [switch_cavity(i) for i in range(len(KEYS))]
-body = shell - m3.Manifold.batch_boolean(switch_cavities, m3.OpType.Add)
-holders = load_holders()
 open_well = prism(grown_opening, -50, 300) - floor_solid.translate([0, 0, -WALL_EPSILON])
+body = shell - m3.Manifold.batch_boolean(switch_cavities + [switch_rooms(open_well)], m3.OpType.Add)
+holders = load_holders()
 clipped_holders = [clip_holder(holder, open_well) for holder in holders]
 body = m3.Manifold.batch_boolean([body] + clipped_holders, m3.OpType.Add)

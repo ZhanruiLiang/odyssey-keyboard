@@ -395,7 +395,11 @@ def load_switch_mesh(collection):
 def load_cap_meshes(collection):
     """Load the keycaps, by key size."""
     meshes = {}
-    for size, file_name in (('1u', 'keycap.stl'), ('1.25u', 'keycap_1.25u.stl')):
+    for size, file_name in (
+        ('1u', 'keycap.stl'),
+        ('1.25u', 'keycap_1.25u.stl'),
+        ('1.5u', 'keycap_1.5u.stl'),
+    ):
         path = os.path.join(COMPONENTS, file_name)
         meshes[size] = take_mesh(load_stl('keycap_' + size, path, collection, 40))
         meshes[size].materials.append(CAP)

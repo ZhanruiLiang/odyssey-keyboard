@@ -47,6 +47,7 @@ Provides: setting(name, default)       a setting as a number
           key_to_world, cap_half_size  a key: its points in the world; half sizes of its cap with
                                        clearance
           largest_polygon              the largest polygon of a region
+          add_touching                 some regions plus one that touches them
           controller_box               plan of the controller's reserved box
           controller_box_z0, controller_box_z1
                                        its bottom and top
@@ -99,6 +100,20 @@ def largest_polygon(region):
     return polygon
 
 
+def add_touching(regions, added):
+    """Some regions plus one that touches them.
+
+    Their shared edges can differ by a rounding error, which can leave a hairline crack between them.
+    Then the regions first get a corner wherever the added one has a corner on their edges. A crack
+    shorter than half a mm does no harm.
+    """
+    union = unary_union([*regions, added])
+    closed = union.buffer(1e-6, join_style=2).buffer(-1e-6, join_style=2)
+    if union.geom_type != 'Polygon' or union.length > closed.length + 1.0:
+        union = unary_union([*(shapely.snap(region, added, 1e-6) for region in regions), added])
+    return union
+
+
 def cap_half_size(key):
     """Half the width and depth of a cap with its clearance, in the key's own axes."""
     return 9.0 + CAP_CLEARANCE, (19 * key['u'] - 1) / 2 + CAP_CLEARANCE
@@ -134,6 +149,8 @@ def mesh_from_solid(solid, merge=False):
 # ---------------------------------------------------------------- keys
 CAP_CLEARANCE = setting('CLR', 1.0)
 CAP_TOP = setting('CAPZ', 16)
+if CAP_TOP < 2:
+    sys.exit('keycap_height must be at least 2 (it is %.2f)' % CAP_TOP)
 THUMB_IDS = {'T3', 'T2', 'N', 'U2', 'U3'}
 NUMBER_ROW_IDS = [f'c{i}r0' for i in range(7)]
 FRONT_IDS = {'c0r4', 'c1r4', 'c2r4', 'c3r4', 'c4r4', 'c5r3', 'c6r2'}

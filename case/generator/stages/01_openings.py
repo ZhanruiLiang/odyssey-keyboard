@@ -14,7 +14,8 @@ Provides: COLUMN_IDS                   key ids of each column 0..6
           MERGE_TOLERANCE              how far merged runs may be from straight
 """
 
-CONVEX_ROUND = setting('RCVX', 1.5)
+# with a small clearance, a smaller radius: the rounded corners must not come closer to the caps
+CONVEX_ROUND = setting('RCVX', min(1.5, 1.5 * CAP_CLEARANCE))
 CONCAVE_ROUND = setting('RCCV', 1.5)
 MERGE_TOLERANCE = setting('DPTOL', 0.5)
 
@@ -159,13 +160,13 @@ def join_fronts(column):
     for wedge in getattr(gaps, 'geoms', [gaps]):
         if is_front_wedge(wedge, front_key_y):
             depth = max(hull.exterior.distance(Point(p)) for p in wedge.exterior.coords)
-            touch_left = left.exterior.intersection(wedge).length
-            touch_right = right.exterior.intersection(wedge).length
+            touch_left = shapely.snap(left, wedge, 1e-6).exterior.intersection(wedge).length
+            touch_right = shapely.snap(right, wedge, 1e-6).exterior.intersection(wedge).length
             in_front_of_left = wedge.distance(left.exterior) < 1e-6 and touch_left > touch_right
             owner = column if in_front_of_left else column + 1
             if depth <= MAX_FRONT_WEDGE:
                 column_openings[owner] = orient(
-                    unary_union([column_openings[owner], wedge]).buffer(0), 1.0
+                    add_touching([column_openings[owner]], wedge).buffer(0), 1.0
                 )
 
 

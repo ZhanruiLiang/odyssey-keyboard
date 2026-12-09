@@ -8,7 +8,6 @@
    "col": 0,
    "row": 0,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.999996727,
@@ -46,7 +45,6 @@
    "col": 0,
    "row": 1,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.999996727,
@@ -84,7 +82,6 @@
    "col": 0,
    "row": 2,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.999996727,
@@ -122,7 +119,6 @@
    "col": 0,
    "row": 3,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.999996727,
@@ -160,7 +156,6 @@
    "col": 1,
    "row": 0,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.995561994,
@@ -198,7 +193,6 @@
    "col": 1,
    "row": 1,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.99556196,
@@ -236,7 +230,6 @@
    "col": 1,
    "row": 2,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.995562003,
@@ -274,7 +267,6 @@
    "col": 1,
    "row": 3,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.995562029,
@@ -312,7 +304,6 @@
    "col": 2,
    "row": 0,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[11])",
    "matrix": [
     [
      0.984808863,
@@ -339,32 +330,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.988689363,
-     4e-09,
-     -0.149977505,
-     -24.902645111
-    ],
-    [
-     -0.071285129,
-     0.879820824,
-     -0.469929516,
-     70.838233948
-    ],
-    [
-     0.131953314,
-     0.475305468,
-     0.86986953,
-     18.313171387
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -376,7 +341,6 @@
    "col": 2,
    "row": 1,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[12])",
    "matrix": [
     [
      0.984808883,
@@ -403,32 +367,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.985561848,
-     0.0,
-     -0.169315666,
-     -22.272089005
-    ],
-    [
-     -0.041065078,
-     0.970142424,
-     -0.239033863,
-     51.308044434
-    ],
-    [
-     0.164260313,
-     0.242535606,
-     0.956135452,
-     10.922156334
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -440,7 +378,6 @@
    "col": 2,
    "row": 2,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[13])",
    "matrix": [
     [
      0.984808909,
@@ -467,32 +404,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.985285461,
-     -0.0,
-     -0.170916855,
-     -21.737897873
-    ],
-    [
-     0.0,
-     1.0,
-     -0.0,
-     29.887245178
-    ],
-    [
-     0.17091684,
-     0.0,
-     0.985285401,
-     8.078596115
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -504,7 +415,6 @@
    "col": 2,
    "row": 3,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[14])",
    "matrix": [
     [
      0.984808886,
@@ -531,32 +441,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.985561848,
-     0.0,
-     -0.169315666,
-     -22.143228531
-    ],
-    [
-     0.041065078,
-     0.970142424,
-     0.239033863,
-     7.970539093
-    ],
-    [
-     0.164260313,
-     -0.242535606,
-     0.956135452,
-     10.568049431
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -568,7 +452,6 @@
    "col": 3,
    "row": 0,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[15])",
    "matrix": [
     [
      0.961144805,
@@ -595,32 +478,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.968197346,
-     0.0,
-     -0.250187725,
-     -1.985655427
-    ],
-    [
-     -0.124127872,
-     0.868243158,
-     -0.480360419,
-     74.043922424
-    ],
-    [
-     0.217223778,
-     0.49613896,
-     0.84063071,
-     19.971565247
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -632,7 +489,6 @@
    "col": 3,
    "row": 1,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[16])",
    "matrix": [
     [
      0.961144841,
@@ -659,32 +515,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.96287173,
-     0.0,
-     -0.269959509,
-     -0.80747956
-    ],
-    [
-     -0.070081778,
-     0.965716004,
-     -0.249962509,
-     53.66765976
-    ],
-    [
-     0.260704219,
-     0.259601057,
-     0.929860532,
-     11.628473282
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -696,7 +526,6 @@
    "col": 3,
    "row": 2,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[17])",
    "matrix": [
     [
      0.96114481,
@@ -723,32 +552,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.960004091,
-     0.0,
-     -0.279986024,
-     -0.200390339
-    ],
-    [
-     -0.002916363,
-     0.999945819,
-     -0.009999501,
-     32.265960693
-    ],
-    [
-     0.279970855,
-     0.010416103,
-     0.959952056,
-     8.658536911
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -760,7 +563,6 @@
    "col": 3,
    "row": 3,
    "size": "1u",
-   "source": "hole-fit (start: kwframes[18])",
    "matrix": [
     [
      0.961144836,
@@ -787,32 +589,6 @@
      1.0
     ]
    ],
-   "matrix_raw": [
-    [
-     0.962685406,
-     0.0,
-     -0.270623177,
-     -1.996985793
-    ],
-    [
-     0.067622781,
-     0.968277395,
-     0.240553916,
-     10.378535271
-    ],
-    [
-     0.262038291,
-     -0.249878034,
-     0.93214643,
-     10.621060371
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
-   ],
    "hole_size": [
     13.9,
     13.9
@@ -824,7 +600,6 @@
    "col": 4,
    "row": 0,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.911374688,
@@ -862,7 +637,6 @@
    "col": 4,
    "row": 1,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.907651314,
@@ -900,7 +674,6 @@
    "col": 4,
    "row": 2,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.906300212,
@@ -938,7 +711,6 @@
    "col": 4,
    "row": 3,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.907105236,
@@ -976,7 +748,6 @@
    "col": 5,
    "row": 0,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.849999501,
@@ -1014,7 +785,6 @@
    "col": 5,
    "row": 1,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.840361267,
@@ -1052,7 +822,6 @@
    "col": 5,
    "row": 2,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.836981837,
@@ -1090,7 +859,6 @@
    "col": 5,
    "row": 3,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.83895576,
@@ -1128,7 +896,6 @@
    "col": 0,
    "row": 4,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.999996727,
@@ -1162,7 +929,6 @@
    "col": 1,
    "row": 4,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.995300827,
@@ -1196,7 +962,6 @@
    "col": 2,
    "row": 4,
    "size": "1u",
-   "source": "M @ fitted c2r3 (arc step of the base model, no nudge: follows its column; nudge 0.5 mm removed 2026-12-01)",
    "matrix": [
     [
      0.984287911,
@@ -1222,32 +987,6 @@
      0.0,
      1.0
     ]
-   ],
-   "matrix_raw": [
-    [
-     0.986658514,
-     0.039671488,
-     -0.157895938,
-     -22.696762085
-    ],
-    [
-     0.038708165,
-     0.884880841,
-     0.464206308,
-     -12.652042389
-    ],
-    [
-     0.158134848,
-     -0.464124918,
-     0.871539712,
-     18.402154922
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
    ]
   },
   {
@@ -1256,7 +995,6 @@
    "col": 3,
    "row": 4,
    "size": "1u",
-   "source": "M @ fitted c3r3 (arc step of the base model, no nudge: follows its column; nudge 2.2 mm removed 2026-12-01)",
    "matrix": [
     [
      0.960667853,
@@ -1282,32 +1020,6 @@
      0.0,
      1.0
     ]
-   ],
-   "matrix_raw": [
-    [
-     0.967567563,
-     0.065255933,
-     -0.244038463,
-     -2.191410303
-    ],
-    [
-     0.060827352,
-     0.877448201,
-     0.475799084,
-     -10.044255257
-    ],
-    [
-     0.245179817,
-     -0.475211978,
-     0.845021069,
-     18.773799896
-    ],
-    [
-     0.0,
-     0.0,
-     0.0,
-     1.0
-    ]
    ]
   },
   {
@@ -1316,7 +1028,6 @@
    "col": 4,
    "row": 4,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.910066527,
@@ -1350,7 +1061,6 @@
    "col": 6,
    "row": 0,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.896064725,
@@ -1388,7 +1098,6 @@
    "col": 6,
    "row": 1,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.896064821,
@@ -1426,7 +1135,6 @@
    "col": 6,
    "row": 2,
    "size": "1u",
-   "source": "pass 7 (scripts/shape7.py) from ref/keyframes.json",
    "matrix": [
     [
      0.89606426,
@@ -1464,7 +1172,6 @@
    "col": null,
    "row": null,
    "size": "1.25u",
-   "source": "pass 23 (scripts/thumbs5.py flat): v11 frame re-pitched about its back edge to 0 deg",
    "matrix": [
     [
      0.983910235,
@@ -1508,7 +1215,6 @@
    "col": null,
    "row": null,
    "size": "1.25u",
-   "source": "pass 23 (scripts/thumbs5.py flat): v11 frame re-pitched about its back edge to 0 deg",
    "matrix": [
     [
      0.980166159,
@@ -1552,7 +1258,6 @@
    "col": null,
    "row": null,
    "size": "1.25u",
-   "source": "pass 23 (scripts/thumbs5.py flat): v11 frame re-pitched about its back edge to 0 deg",
    "matrix": [
     [
      0.968962428,
@@ -1596,7 +1301,6 @@
    "col": null,
    "row": null,
    "size": "1u",
-   "source": "pass 20 (scripts/thumbs5.py): vertical 1.25u T3/T2/N parallel to T3 (1 mm holder gaps), U2/U3 1u behind T2/N",
    "matrix": [
     [
      0.977462191,
@@ -1640,7 +1344,6 @@
    "col": null,
    "row": null,
    "size": "1u",
-   "source": "thumbs.py flat (T5_ALIGN): put straight behind N (T-row yaw, local x 0, height / tilt kept)",
    "matrix": [
     [
      0.969416529,
@@ -1678,17 +1381,5 @@
     13.9
    ]
   }
- ],
- "pass7": {
-  "PINKY_SHIFT": 2.394045968345381,
-  "CURL_C0C1": 10.0,
-  "CURL_C4": 5.0,
-  "CURL_C5": 10.0,
-  "ROLL_C4": 5.0,
-  "ROLL_C5": 10.0,
-  "C6_ROLL": "hinge",
-  "C6_MODE": "follow_c5",
-  "C6_COUNTER": 10.0,
-  "C6_LIFT": "center"
- }
+ ]
 }

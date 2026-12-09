@@ -8,12 +8,12 @@ import numpy as np
 
 UNIT = 19.05  # mm: distance between two keys
 HALF_1U = 9.0
-HALF_1_25U = HALF_1U + 0.25 * UNIT / 2  # half the length of a 1.25u holder or cap
 FAR = 8.0  # gaps are not measured beyond this
 
 # a cap when pressed, when not pressed, and its top
 CAP_PRESSED_Z, CAP_REST_Z, CAP_TOP_Z = 0.5, 4.5, 12.0
 CAP_TOP_INSET = 2.0
+MIN_CAP_GAP, MIN_SOCKET_GAP = 0.5, 0.3  # least gaps between two keys of the well
 
 
 def hull(points, frame):
@@ -88,3 +88,9 @@ def clearances(a, b):
         gap(a.holder, b.cap_room),
     )
     return gap(a.cap, b.cap, 30.0), sockets
+
+
+def far_enough(a, b):
+    """Can two keys of the well be this close?"""
+    cap, socket = clearances(a, b)
+    return cap >= MIN_CAP_GAP and socket >= MIN_SOCKET_GAP

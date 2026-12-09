@@ -9,6 +9,7 @@ Takes:    the outline and the heights along it; the openings; the rim (06); the 
           palm_height and plate_z; the lip segments.
 Provides: top_spline                         the top before its edges are rounded: top_spline.ev(y, x)
           fine_x, fine_y, FINE_STEP          the fine grid: its axes and spacing
+          EDGE_STEP                          spacing of the mesh points along the case's edges
           fine_grid_x, fine_grid_y, fine_xy  its x and y as meshes; its points
           top_z, in_outline_fine, outline_dist
                                              on that grid: finished top height; inside the outline?;
@@ -16,7 +17,12 @@ Provides: top_spline                         the top before its edges are rounde
           rim_z                              the rim heights, with the c6 rim evened out
           outline_x0, _y0, _x1, _y1          the outline's bounds
           OUTER_ROUND, OPENING_ROUND         radii of the rounded outer edge and opening lips
-          inner_wall_x                       x of the inner side wall
+          HAS_DISPLAY                        whether there is a display
+          window_centre                      x and y of the middle of the display window
+          window_wall_x                      x of the inner side wall beside it
+          WINDOW_HALF_L, WINDOW_HALF_W       half the window's length and width
+          WINDOW_CHAMFER, WINDOW_TO_EDGE     its chamfer; its distance from the wall's rounded edge
+          rim_lip_share                      how much of the round fits on the lip at each rim point
           The slope beside the B key, shared with stages 08 and 09:
           b_slope_deck, b_slope_top          the slope's surface; the top with the slope in it
           in_b_slope, beside_b_slope         is a point on the slope / beside it?
@@ -34,10 +40,11 @@ Provides: top_spline                         the top before its edges are rounde
 from edgeband import roll
 from scipy.interpolate import CubicHermiteSpline, make_lsq_spline
 from scipy.ndimage import minimum_filter1d
-from shapely.ops import substring
+from shapely.ops import nearest_points, substring
 
 OPENING_ROUND = setting('RL', 1.5)  # radius of the rounded opening lips
 OUTER_ROUND = setting('RB', 2.5)  # radius of the rounded outer edge
+MAX_RIDGE_SINK = 0.4  # where the two rounds meet on a narrow strip, they may lower its ridge by this much
 
 
 # ---------------------------------------------------------------- small helpers
@@ -81,6 +88,23 @@ def key_point(key_id, local_x, local_y):
     """World position of a point on a key's plate, given in the key's own axes."""
     return key_to_world(KEY[key_id], np.array([[local_x, local_y, 0.0]]))[0]
 
+
+# ---------------------------------------------------------------- do the rounds fit?
+def check_rounds():
+    """Stop if the two rounds don't fit on the narrowest strip between the openings and the outline."""
+    width = case_outline.exterior.distance(joined_opening)
+    across = np.linspace(0, width, 400)
+    sink = (roll(across, OUTER_ROUND) + roll(width - across, OPENING_ROUND)).min()
+    if sink > MAX_RIDGE_SINK:
+        at = nearest_points(joined_opening, case_outline.exterior)[0]
+        sys.exit(
+            'top_edge_round %g and opening_edge_round %g are too large together: the case is only %.1f mm'
+            ' wide beside the keys at x %.0f, y %.0f, so their sum should be at most that'
+            % (OUTER_ROUND, OPENING_ROUND, width, at.x, at.y)
+        )
+
+
+check_rounds()
 
 # ---------------------------------------------------------------- the rim along c6's inner side
 # The rim's height follows the keys one by one there, which would leave a dent beside c6r2. From
@@ -187,20 +211,57 @@ WINDOW_CLEARANCE = setting('BVWIN', 3.8)
 EXTENSION_TAPER = setting('BVTAPER', 10.0)
 
 
-def inner_wall_x():
-    """x of the straight inner side wall, beside the shelf."""
-    across = LineString([(0, 45), (300, 45)]).intersection(case_outline.exterior)
+# ---------------------------------------------------------------- where the display window goes
+# Stage 16 makes the window. It lies along the inner side wall, where that is straight.
+HAS_DISPLAY = setting('OLED', 1.0) > 0.5
+
+
+def display_setting(name, default):
+    """A setting of the display. Without a display it has no effect: the top is that of the default."""
+    return setting(name, default) if HAS_DISPLAY else default
+
+
+GLASS_CLEARANCE = display_setting('OLED_WC', 0.2)  # clearance around the glass
+WINDOW_CHAMFER = display_setting('OLED_CH', 0.4)  # 45 degree chamfer on the window's top edge
+# from the window to where the wall's top edge starts to round
+WINDOW_TO_EDGE = display_setting('OLED_WM', 10.1)
+WINDOW_HALF_L = 30.0 / 2 + GLASS_CLEARANCE  # the glass is 30.0 x 11.56
+WINDOW_HALF_W = 11.56 / 2 + GLASS_CLEARANCE
+window_half_y = WINDOW_HALF_L / np.hypot(1, SHELF_PLANE[2])  # half its length, seen from above
+WALL_BEND = 0.05  # where the wall bends in by less than this, it counts as straight
+
+
+def inner_wall_x(y):
+    """x of the inner side wall at y."""
+    across = LineString([(0, y), (300, y)]).intersection(case_outline.exterior)
     return float(max(p.x for p in getattr(across, 'geoms', [across])))
 
 
+def wall_beside_window():
+    """x of the wall beside the window, and the least and greatest y that the window's middle may have.
+
+    If the straight part of the wall is too short, the window goes as far back as it can, and its
+    distance is measured from where the wall is nearest.
+    """
+    shelf_back_y = shelf_level_y - SHELF_LEVEL_ROUND - 3  # flat for 3 mm behind the window too
+    y = np.arange(shelf_front_y, shelf_back_y, 0.25)
+    x = np.array([inner_wall_x(v) for v in y])
+    straight = y[x > x.max() - WALL_BEND]
+    last = straight[-1] - window_half_y
+    first = min(straight[0] + window_half_y, last)
+    nearest = x[np.abs(y - last) <= window_half_y].min()
+    return float(min(x.max(), nearest + WALL_BEND)), first, last
+
+
+window_wall_x, window_first_y, window_last_y = wall_beside_window()
+
+
 def display_window_edge_x():
-    """x of the display window's edge on the key side. (Stage 16 makes the window.)"""
-    glass_width = 11.56
-    window_width = 2 * (glass_width / 2 + setting('OLED_WC', 0.2))
-    round_start = inner_wall_x() - OUTER_ROUND
-    return round_start - setting('OLED_WM', 10.1) - window_width - setting('OLED_CH', 0.4)
+    """x of the display window's edge on the key side."""
+    return window_wall_x - OUTER_ROUND - WINDOW_TO_EDGE - 2 * WINDOW_HALF_W - WINDOW_CHAMFER
 
 
+# ---------------------------------------------------------------- the length of the bevel's round
 def bevel_extension():
     """How much longer the round is along c6's lip: positions on the lip, and the extra length
     there.
@@ -399,7 +460,7 @@ CREST_SMOOTHING = setting('PCSIG', 9.0)
 
 def palm_lip_runs():
     """Runs of consecutive ring points of the main well that face the palm."""
-    facing = on_main_edge & (rim_points[:, 1] < CREST_Y + 2)
+    facing = on_main_edge & (rim_points[:, 1] < FACING_Y)
     runs = runs_of(facing)
     # the rim is a closed loop: a run over its last point goes on at the first one
     wraps = len(runs) > 1 and runs[0][0] == 0 and runs[-1][-1] == len(rim_points) - 1
@@ -637,6 +698,9 @@ top_spline = RectBivariateSpline(grid_y, grid_x, solve_top(), kx=3, ky=3)
 
 # ---------------------------------------------------------------- the fine grid
 FINE_STEP = setting('RES', 0.3)
+if not 0.05 <= FINE_STEP <= 2:
+    sys.exit('surface_resolution must be between 0.05 and 2 (it is %.2f)' % FINE_STEP)
+EDGE_STEP = min(FINE_STEP * 0.5, 0.15)  # a coarse grid must not cut the edges' small corners
 fine_x = np.arange(outline_x0 - 1, outline_x1 + 1, FINE_STEP)
 fine_y = np.arange(outline_y0 - 1, outline_y1 + 1, FINE_STEP)
 fine_grid_x, fine_grid_y = np.meshgrid(fine_x, fine_y)
@@ -645,6 +709,28 @@ top_z = top_spline(fine_y, fine_x)
 fine_points = shapely.points(fine_xy[:, 0], fine_xy[:, 1])
 outline_dist = shapely.distance(case_outline.exterior, fine_points).reshape(fine_grid_x.shape)
 opening_dist = shapely.distance(joined_opening, fine_points).reshape(fine_grid_x.shape)
+
+
+# ---------------------------------------------------------------- how much of the lip's round fits
+# A round deeper than the lip is high would end below the key's plate, as a groove along the lip.
+# There, the round is made flatter.
+LIP_SHARE_BLEND = 2.0
+
+
+def find_lip_share():
+    """How much of the round fits on the lip at each rim point: 0 to 1."""
+    points = shapely.points(rim_points)
+    nearest_key = np.argmin([shapely.distance(CAP_OUTLINES[key['id']], points) for key in KEYS], 0)
+    plates = np.array([plate_z(key, rim_points.T) for key in KEYS])
+    lip = rim_z - plates[nearest_key, np.arange(len(rim_points))]
+    blend = LIP_SHARE_BLEND / rim_step
+    lip = minimum_filter1d(lip, 2 * int(2 * blend) + 1, mode='wrap')
+    # no lip is lower than MIN_THUMB_EDGE
+    lip = np.maximum(gaussian_filter1d(lip, blend, mode='wrap'), MIN_THUMB_EDGE)
+    return np.clip(lip / max(OPENING_ROUND, 1e-6), 0, 1)
+
+
+rim_lip_share = find_lip_share()
 
 # ---------------------------------------------------------------- the slope beside B
 # The area between the B key (c5r3), c6r2 and the thumb key U2 has a shape of its own. The case's
@@ -673,13 +759,13 @@ def b_plate_z(Q):
 
 def u2_plate_z(Q):
     """Height of U2's plate, extended as a plane, at the points Q."""
-    return plate_z(KEY['U2'], Q.T)
+    return plate_z(SLOPE_U2, Q.T)
 
 
 u2_front_corner, u2_back_corner = key_to_world(
-    KEY['U2'], np.array([[-9.0, -9.0, 0.0], [-9.0, 9.0, 0.0]])
+    SLOPE_U2, np.array([[-9.0, -9.0, 0.0], [-9.0, 9.0, 0.0]])
 )
-u2_back_inner = key_point('U2', 9.0, 9.0)
+u2_back_inner = key_to_world(SLOPE_U2, np.array([[9.0, 9.0, 0.0]]))[0]
 c6r2_front_y = float(key_point('c6r2', -9.0, -9.0)[1])
 
 # the edge: x and z as functions of y
@@ -724,6 +810,12 @@ def slope_plane(Q):
     gradient = (edge_z - b_plate_z(np.c_[landing_x, y])) / (edge_x - landing_x)
     return edge_z + gradient * (Q[:, 0] - edge_x), gradient
 
+
+if slope_plane(u2_back_corner[None, :2])[1][0] < 0:
+    sys.exit(
+        'the upper thumb keys are too low beside the key well: raise layout.upper_thumb_height or'
+        ' upper_thumb_tilt'
+    )
 
 # ---- the flat behind the edge
 # Near the edge, the flat is straight along x. Toward c6r2 it begins to climb, to meet the rim
@@ -1122,7 +1214,7 @@ def find_ring_roll_share():
     wall_by_c6 = smootherstep((rim_points[:, 1] - 16.5) / 2.0) * (top - floor_by_b - 0.2)
     full_wall = 9.0  # high enough for any round
     wall = np.where(rim_points[:, 1] < 12, wall_by_u2, np.where(offset > 0, full_wall, wall_by_c6))
-    share = np.where(rim_at_b_slope, np.clip(wall / OPENING_ROUND, 0, 1), 1.0)
+    share = np.where(rim_at_b_slope, np.clip(wall / max(OPENING_ROUND, 1e-6), 0, 1), 1.0)
     fade = smootherstep((SLOPE_RING_REACH + 1 - offset) / 2.0)
     share = 1 - (1 - share) * np.where(rim_at_b_slope, fade, 0)
     return share * (1 - corner_weight(rim_points))
@@ -1133,8 +1225,10 @@ slope_cells = in_b_slope(fine_xy).reshape(fine_grid_x.shape)
 slope_cell_xy = fine_xy[slope_cells.ravel()]
 top_z[slope_cells] = b_slope_top(slope_cell_xy, top_z[slope_cells])
 top_z += c6_lip_ease(fine_xy).reshape(fine_grid_x.shape)
-cell_roll_share = np.ones(fine_grid_x.shape)
-cell_roll_share[slope_cells] = rim_round_share[rim_tree.query(slope_cell_xy)[1]]
+cell_roll_share = rim_lip_share[rim_tree.query(fine_xy)[1]].reshape(fine_grid_x.shape)
+cell_roll_share[slope_cells] = np.minimum(
+    cell_roll_share[slope_cells], rim_round_share[rim_tree.query(slope_cell_xy)[1]]
+)
 top_z = np.maximum(
     top_z - roll(outline_dist, OUTER_ROUND) - roll(opening_dist, OPENING_ROUND) * cell_roll_share,
     1.0,
@@ -1142,3 +1236,49 @@ top_z = np.maximum(
 in_outline_fine = shapely.contains_xy(case_outline, fine_xy[:, 0], fine_xy[:, 1]).reshape(
     fine_grid_x.shape
 )
+
+# ---------------------------------------------------------------- is there room for the display window?
+def off_shelf(column_x):
+    """How far the top is from the shelf's plane, along y at the column of the fine grid nearest to x."""
+    column = int(np.argmin(np.abs(fine_x - column_x)))
+    plane = SHELF_PLANE[0] + SHELF_PLANE[1] * fine_x[column] + SHELF_PLANE[2] * fine_y
+    return np.where(in_outline_fine[:, column], np.abs(top_z[:, column] - plane), np.inf)
+
+
+def window_middle(margin):
+    """x and y of the window's middle, at this distance from the wall's rounded edge: in y, the middle of
+    the flat shelf, but beside the straight wall.
+    """
+    x = window_wall_x - OUTER_ROUND - margin - WINDOW_HALF_W
+    is_flat = (off_shelf(x) < 0.02) & (fine_y > 0) & (fine_y < shelf_level_y + SHELF_LEVEL_ROUND)
+    y = 0.5 * (window_first_y + window_last_y)
+    if is_flat.any():
+        flat_y = fine_y[is_flat]
+        y = 0.5 * ((float(flat_y.min()) - FINE_STEP / 2) + (float(flat_y.max()) + FINE_STEP / 2))
+        y = float(np.clip(y, window_first_y, window_last_y))
+    return x, y
+
+
+def window_fits(margin):
+    """Is the top flat under all of the window and its chamfer and 2 mm beside it, toward the keys? And is
+    the display's board, 12 mm wide, clear of the wall inside?
+    """
+    x, y = window_middle(margin)
+    beside = np.abs(fine_y - y) <= window_half_y + WINDOW_CHAMFER
+    half = WINDOW_HALF_W + WINDOW_CHAMFER
+    columns = np.linspace(x - half - 2, x + half, int((2 * half + 2) / FINE_STEP) + 2)
+    is_flat = all((off_shelf(column)[beside] < 0.1).all() for column in columns)
+    board_edge = OUTER_ROUND + margin + WINDOW_HALF_W - 12.0 / 2 - setting('OLED_PC', 0.3)
+    return is_flat and board_edge >= setting('WALLT', 3.0)
+
+
+if HAS_DISPLAY and not window_fits(WINDOW_TO_EDGE):
+    fitting = [m for m in np.arange(0, 400) / 10 if window_fits(m)]
+    if not fitting:
+        fix = 'display_window must be false'
+    elif WINDOW_TO_EDGE < fitting[0]:
+        fix = 'it must be at least %.1f' % fitting[0]
+    else:
+        fix = 'it must be at most %.1f' % fitting[-1]
+    sys.exit('display_wall_margin = %g: no room for the display window there; %s' % (WINDOW_TO_EDGE, fix))
+window_centre = window_middle(WINDOW_TO_EDGE)

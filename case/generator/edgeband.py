@@ -41,9 +41,12 @@ def sample_ring(polygon, spacing):
 
 
 def row_distances(radius, step_degrees):
-    """Distances of the rows from the edge. They are closer together where the round is steeper."""
+    """Distances of the rows from the edge. They are closer together where the round is steeper.
+
+    A sharp edge (radius 0) has none.
+    """
     angle = np.deg2rad(np.arange(step_degrees, 90 + 1e-9, step_degrees))
-    return radius * (1 - np.cos(angle))
+    return radius * (1 - np.cos(angle)) if radius > 0 else np.array([])
 
 
 def to_chains(lines, spacing):
@@ -195,18 +198,20 @@ def edge_rows(polygons, radii, gap, spacing, step_degrees):
     return rows
 
 
-def build_top(outline, openings, height_fn, outer_round, lip_round, grid_points, spacing):
+def build_top(
+    outline, openings, height_fn, outer_round, lip_round, grid_points, spacing, edge_spacing
+):
     """The solid under a top surface with rounded edges. Its walls are vertical, its bottom flat at z 0.
 
     outline, openings        polygons
     height_fn(xy) -> z       the top surface, before the edges are rounded
     outer_round, lip_round   radius of the round at the outline / at the openings
     grid_points, spacing     the grid of mesh points, and the distance between them
+    edge_spacing             distance between the mesh points along the edges
     Returns (vertices, faces).
     """
     min_z = 1.0
     gap = spacing * 0.6
-    edge_spacing = spacing * 0.5
     rings = [sample_ring(polygon, edge_spacing) for polygon in [outline] + list(openings)]
     polygons = [Polygon(r) for r in rings]
     radii = [outer_round] + [lip_round] * len(openings)

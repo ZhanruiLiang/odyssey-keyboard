@@ -23,7 +23,10 @@ case_cover = (cover ^ prism(seam_strip(COVER_CLEARANCE / 2, 300), -5, 50)) - scr
 palm_cover = (cover ^ prism(seam_strip(-300, -COVER_CLEARANCE / 2), -5, 50)) - screw_holes(palm_seam_ears)
 rails_across_seam = (controller_rails - prism(seam_strip(COVER_CLEARANCE / 2, 300), -5, 50)).volume()
 if rails_across_seam > 1e-3:
-    sys.exit('controller rails cross the palm split (%.2f mm3)' % rails_across_seam)
+    sys.exit(
+        'case.split_offset is %g, but must be larger: the seam cuts through the controller rails'
+        ' (the cover_*, usb_* and battery_slot options move the controller)' % SEAM_OFFSET
+    )
 
 
 def report_rails():

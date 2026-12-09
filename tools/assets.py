@@ -6,6 +6,7 @@
           pcb/lib/. Run it after you move keys.
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -13,7 +14,17 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = 'case/generator/data'
 sys.path.insert(0, REPO)
-from odyssey import WORK, BuildError, Builder, layout_env, load_config, make_folder, run, say  # noqa: E402
+from odyssey import (  # noqa: E402
+    LAYOUT_USED,
+    WORK,
+    BuildError,
+    Builder,
+    layout_env,
+    load_config,
+    make_folder,
+    run,
+    say,
+)
 
 
 def make_layout(bld, work, log, env):
@@ -24,32 +35,18 @@ def make_layout(bld, work, log, env):
     shutil.copy(os.path.join(target, 'keyframes.json'), os.path.join(DATA, 'keyframes.json'))
 
 
-def make_holders(bld, work, log, holder_generator):
-    if holder_generator:
-        say('  switch holders')
-        target = os.path.join(work, 'holders')
-        run(['sh', 'case/source/holders/holders.sh', holder_generator, target], log, 900, bld.env)
-        for name in ('holders_L.step', 'holders_L.meta.json'):
-            shutil.copy(os.path.join(target, name), os.path.join(DATA, name))
-    else:
-        say('  switch holders: kept (no [layout] holder_generator)')
+def make_holders(bld, log):
+    say('  switch holders')
+    layout = os.path.join(DATA, 'keyframes.json')
+    run([bld.py, 'case/source/holders/holders.py', layout, DATA], log, 300, bld.env)
 
 
 def inputs(bld):
-    env, changed, holder_generator = layout_env(bld.cfg)
-    if holder_generator and not os.path.isdir(holder_generator):
-        raise BuildError(
-            'holder generator checkout %s not found ([layout] holder_generator)' % holder_generator
-        )
-    if changed and not holder_generator:
-        raise BuildError(
-            'the [layout] values changed, so the switch holders must be rebuilt: set [layout]'
-            ' holder_generator'
-        )
+    env = layout_env(bld.cfg)
     work = make_folder(WORK, 'inputs')
     log = os.path.join(work, 'inputs.log')
     make_layout(bld, work, log, env)
-    make_holders(bld, work, log, holder_generator)
+    make_holders(bld, log)
 
     py = bld.py
     lib = os.path.join(REPO, 'pcb/lib')
@@ -65,6 +62,9 @@ def inputs(bld):
     ):
         say('  ' + what)
         run(cmd, log, timeout, bld.env, folder)
+    with open(LAYOUT_USED, 'w') as f:  # `build` compares [layout] with it
+        json.dump(env, f, indent=1)
+        f.write('\n')
 
 
 ASSETS = {'inputs': inputs}

@@ -1,8 +1,8 @@
 """thumbs.py IN.json OUT.json: place the thumb keys of the layout.
 
-T3, T2 and N are 1.25u keys side by side and parallel; U2 and U3 are 1u keys behind T2 and N.
+T3, T2 and N, 1.25u keys or THUMB_SIZE (environment), are side by side and parallel; U2 and U3 are 1u keys behind T2 and N.
 
-1. Solve: place them as close as the clearances allow. T3 is on c4r4's inner plate edge, T2 and N are
+1. Solve: place them as close as the clearances allow, plus THUMB_DISTANCE (environment) to c4r4. T3 is on c4r4's inner plate edge, T2 and N are
    each HOLDER_GAP from the one before, U2 and U3 are lifted and lean behind T2 and N.
 2. Level: turn T3, T2 and N about the back edges of their holders until they are level; then put U3
    straight behind N again: turned to its yaw and moved level onto its long axis, keeping its height,
@@ -18,21 +18,37 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from envelopes import HALF_1_25U, HALF_1U, UNIT, KeySolids, clearances, gap  # noqa: E402
+from envelopes import HALF_1U, UNIT, KeySolids, clearances, gap  # noqa: E402
 
 
-ROLL_STEP = 5.0  # degrees that each next key of the row rolls down
-HOLDER_GAP = 1.0  # between the long sides of the holders, mm
+# what odyssey.toml sets
+def setting(name, default):
+    return float(os.environ.get(name) or default)
+
+
+ROLL_STEP = setting('THUMB_CURVE', 5.0)  # degrees that each next key of the row rolls down
+HOLDER_GAP = setting('THUMB_SPACING', 1.0)  # between the long sides of the holders, mm
 SOLVED_PITCH = 10.0  # degrees that the row's fronts are up while the keys are placed
-U_LEAN = 14.0  # degrees that the U keys lean ...
-U_LIFT = 1.0  # ... and how much higher they are than the keys in front of them, mm
+U_LEAN = SOLVED_PITCH + setting('UPPER_THUMB_TILT', 4.0)  # degrees that the U keys lean ...
+EXTRA_DISTANCE = setting('THUMB_DISTANCE', 0.0)  # of T3 from c4r4, mm
 MIN_WALL = 1.0  # least wall between a U key and the others, mm
 # Least gap between the case's openings around two keys' caps, where a fin of material stays between
 # them, mm: the case would bridge a smaller gap, with slivers.
 MIN_FIN = 3.0
 MIN_CAP_GAP, MIN_SOCKET_GAP = 0.5, 0.3
-HALF_EXTRA = 0.25 * UNIT / 2  # how much longer a 1.25u key is, at each end
+MIN_BEHIND = 21.0  # of a U key behind the key in front of it, mm: less would be too little for their board
+ROW_SIZE = setting('THUMB_SIZE', 1.25)  # units
+HALF_EXTRA = (ROW_SIZE - 1) * UNIT / 2  # how much longer than a 1u key they are, at each end
+HALF_ROW = HALF_1U + HALF_EXTRA
+LEVEL_DROP = 2.0 * HALF_ROW / 11.38125  # mm that levelling lowers the middles of T3, T2 and N: 2 mm for 1.25u
+# How much higher the U keys are than the keys in front of them, mm, before levelling
+U_LIFT = setting('UPPER_THUMB_HEIGHT', 3.0) - LEVEL_DROP
 RIM_Y = 6.95  # mm from the middle of a key to the edge of its switch hole
+
+NO_PLACE = (
+    'The thumb keys find no place beside the key well: set the thumb options and curls and rolls in [layout] nearer to'
+    ' their defaults.'
+)
 
 ROW = ('T3', 'T2', 'N')
 THUMBS = (*ROW, 'U2', 'U3')
@@ -66,14 +82,15 @@ def front_pitch(frame):
 
 
 def drop(frame):
-    """Lower a 1.25u key until the highest corner of its cap is where a 1u key's would be."""
+    """Lower a longer key until the highest corner of its cap is where a 1u key's would be."""
     return frame @ shift(0, 0, -HALF_EXTRA * abs(frame[2, 1]) / frame[2, 2])
 
 
 # ---------------------------------------------------------------- searches
 def bisect(f, low, high, rounds=24):
     """The smallest x with f(x) >= 0, for a rising f."""
-    assert f(high) >= 0, 'upper bound infeasible'
+    if f(high) < 0:
+        sys.exit(NO_PLACE)
     for _ in range(rounds):
         middle = (low + high) / 2
         if f(middle) >= 0:
@@ -93,10 +110,10 @@ def bisect_to(f, target, low, high, rounds):
 
 
 def first_feasible(f, low, high, step=0.25):
-    """The smallest x, in steps from low, with f(x) >= 0. None if there is none."""
+    """The smallest x, in steps from low, with f(x) >= 0."""
     feasible = [x for x in np.arange(low, high + 1e-9, step) if f(x) >= 0]
     if not feasible:
-        x = None
+        sys.exit(NO_PLACE)
     elif feasible[0] > low:
         x = bisect(f, max(low, feasible[0] - step), feasible[0], 14)
     else:
@@ -114,7 +131,7 @@ C4R4 = well_frames['c4r4']
 
 def thumb_solids(frames):
     return {
-        key: KeySolids(frames[key], HALF_1_25U if key in ROW else HALF_1U) for key in THUMBS
+        key: KeySolids(frames[key], HALF_ROW if key in ROW else HALF_1U) for key in THUMBS
     }
 
 
@@ -161,7 +178,7 @@ EDGE_TURN = bisect_to(lambda degrees: (C4R4 @ turn_y(degrees))[2, 0], 0.0, -60, 
 def t3_frame(stagger, distance, pitch_turn):
     """T3 at a distance from c4r4's inner edge, moved `stagger` toward the user. Not lowered yet."""
     at_edge = C4R4 @ shift(9.0, -stagger, 0) @ turn_y(EDGE_TURN) @ shift(distance + 9.0, 0, 0)
-    return at_edge @ shift(0, -HALF_1_25U, 0) @ turn_x(pitch_turn) @ shift(0, HALF_1_25U, 0)
+    return at_edge @ shift(0, -HALF_ROW, 0) @ turn_x(pitch_turn) @ shift(0, HALF_ROW, 0)
 
 
 PITCH_TURN = bisect_to(
@@ -210,7 +227,7 @@ def solve_t3(c4r4):
     """The smallest distance from T3 to c4r4."""
 
     def feasible(distance):
-        t3 = KeySolids(drop(staggered_t3(distance)), HALF_1_25U)
+        t3 = KeySolids(drop(staggered_t3(distance)), HALF_ROW)
         return min(well_slack(t3), fin_between(t3, c4r4) - MIN_FIN)
 
     return bisect(feasible, -4.0, 20.0, 20)
@@ -221,7 +238,7 @@ def solve_row_pitch(t3):
 
     def row_solids(pitch):
         frames = row_frames(t3, pitch)
-        return [KeySolids(frames[key], HALF_1_25U) for key in ROW]
+        return [KeySolids(frames[key], HALF_ROW) for key in ROW]
 
     def gap_slack(pitch):
         a, b, c = row_solids(pitch)
@@ -259,14 +276,14 @@ def solve_u_keys(row):
         value, solids = u_slack('U3', [*ROW, 'U2'], u2_behind, u3_behind, aside)
         return min(value, fin_between(solids['U2'], solids['U3']) - MIN_FIN)
 
-    u2_behind = first_feasible(u2_slack, 18.0, 40.0)
-    u3_behind = first_feasible(u3_slack, 18.0, 40.0)
+    u2_behind = first_feasible(u2_slack, MIN_BEHIND, 40.0)
+    u3_behind = first_feasible(u3_slack, MIN_BEHIND, 40.0)
     u3_aside = first_feasible(u3_fin_slack, 0.0, 8.0)
     return u2_behind, u3_behind, u3_aside
 
 
 def solve():
-    t3 = staggered_t3(solve_t3(KeySolids(C4R4)))
+    t3 = staggered_t3(solve_t3(KeySolids(C4R4)) + EXTRA_DISTANCE)
     row = row_frames(t3, solve_row_pitch(t3))
     frames = {**row, **u_frames(row, *solve_u_keys(row))}
     return {key: frame.round(9) for key, frame in frames.items()}
@@ -312,7 +329,7 @@ def level(frames):
     # one rotation for all three, so that they stay parallel
     rotation = levelling_rotation(frames['T3'][:3, 1])
     for key in ROW:
-        back = (frames[key] @ [0, HALF_1_25U, 0, 1])[:3]
+        back = (frames[key] @ [0, HALF_ROW, 0, 1])[:3]
         result[key] = shift(*back) @ rotation @ shift(*(-back)) @ frames[key]
     result['U3'] = aligned_behind(frames['U3'], result['N'])
     return result
@@ -323,6 +340,8 @@ def main():
     for key in layout['keys']:
         if key['group'] == 'thumb':
             key['matrix'] = frames[key['id']].round(9).tolist()
+        if key['id'] in ROW:
+            key['size'] = '%gu' % ROW_SIZE
     with open(sys.argv[2], 'w') as f:
         json.dump(layout, f, indent=1)
 

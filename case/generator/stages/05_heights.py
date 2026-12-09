@@ -18,7 +18,7 @@ A segment is one straight edge of an opening. It is a dict:
   kt, kz, kw       its knots: position along the segment, height, half the length of the rounding
   ktag             which rule set each knot's height
 
-Takes:    the openings, also with the straight c6 edges, and the back of the number row (03); the
+Takes:    the openings, also with the straight c6 edges, the step walls and the back of the number row (03); the
           keys.
 Provides: plate_z, nearest                   a plate's height at a plan point; the key nearest to a
                                              point
@@ -42,8 +42,11 @@ RIM_SIDES = setting('RIM_S', 4.5)  # rim above the plate: at the sides,
 RIM_FRONT = setting('RIM_F', 3)  # in front of the front keys,
 RIM_BACK = setting('RIM_B', 5)  # behind the number row,
 RIM_THUMBS = setting('RIM_T', 2.5)  # and at the thumbs
-# the same, where a higher key is next to the lip: a lower lip would show the side of its switch
+# The same, where a higher key is next to the lip: a lower lip would show the side of its switch
 MIN_RIM_HIGHER = setting('MINRIM_HI', 3.5)
+# For the next key of the same column, and behind the number row, the rim may be set even lower than that.
+MIN_RIM_COLUMN = min(MIN_RIM_HIGHER, RIM_SIDES)
+MIN_RIM_BACK = min(MIN_RIM_HIGHER, RIM_BACK)
 MIN_SEGMENT = setting('SEGMIN', 1.0)  # shortest edge that counts as a straight segment
 KNOT_ROUND = setting('KINKW', 3.0)  # half the length of the rounding at a knot
 LIP_SAMPLING = setting('HSTEP', 0.05)  # spacing of the ring's points
@@ -112,7 +115,10 @@ back_lip_end_slope = (back_lip_end_z - back_lip_start_z - 4 * setting('ARCH', -1
 level_end_z = back_lip_end_z - back_lip_start_z - c1_slope * (back_lip_end_x - c0_c1_x)
 climb_length = 2 * (back_lip_end_x - climb_x - level_end_z / (back_lip_end_slope - c1_slope))
 if not 0 < climb_length <= back_lip_end_x - climb_x:
-    sys.exit('back top: climb ramp %.1f mm does not fit c1|c2 .. xq5' % climb_length)
+    sys.exit(
+        'the lip behind the number row cannot climb smoothly from c1 to c6: bring curl_c0_c1, curl_c5 and the'
+        ' rolls in [layout] closer to their defaults'
+    )
 
 
 def smoothstep_integral(x, start, width):
@@ -142,7 +148,11 @@ def on_back_edge(p):
         y > number_row_back_y(np.clip(x, number_row_x0, number_row_x1)) - BACK_EDGE_REACH
         and number_row_x0 - 1 <= x <= number_row_x1 + 1
     )
-    return bool(behind_curve or (x < past_c1_x and y > shift_q_back - 0.5))
+    # a step wall runs between two parts of the back edge: without it, a corner in it could dip to the keys
+    on_step_wall = any(
+        LineString([wall['pa'], wall['pb']]).distance(Point(x, y)) < 0.05 for wall in step_walls
+    )
+    return bool(behind_curve or on_step_wall or (x < past_c1_x and y > shift_q_back - 0.5))
 
 
 # back_lip_z becomes level behind the middle of c6r0, but that key's plate still rises. The lip would
@@ -207,6 +217,12 @@ def rim_of(key, p):
     return rim
 
 
+def beside_key(key, own_id, p):
+    """The least height of the lip at a point where it belongs to one key and is beside another too."""
+    same_column = key['id'][:2] == own_id[:2]
+    return plate_z(key, p) + (MIN_RIM_COLUMN if same_column else MIN_RIM_HIGHER)
+
+
 def lip_height(p, keys, main, isback=False):
     """Lip height at a point beside these keys, and the name of the rule that set it.
 
@@ -215,21 +231,22 @@ def lip_height(p, keys, main, isback=False):
     """
     if main and (isback or on_back_edge(p)):
         line = eased_back_lip_z(p)
-        floor = max(plate_z(key, p) for key in keys) + MIN_RIM_HIGHER
+        # c6's inner end is where the shelf starts, so it stays
+        floor = max(plate_z(key, p) for key in keys) + (MIN_RIM_HIGHER if p[0] > c6_back_end_x else MIN_RIM_BACK)
         z = max(line, floor)
         tag = 'back' if line >= floor else 'back+floor'
     else:
         rims = [plate_z(key, p) + rim_of(key, p) for key in keys]
         lowest = int(np.argmin(rims))
         own_id = keys[lowest]['id']
-        others = [plate_z(key, p) for key in keys if key['id'] != own_id]
+        others = [beside_key(key, own_id, p) for key in keys if key['id'] != own_id]
         if main:
             others += [
-                plate_z(KEY[i], p)
+                beside_key(KEY[i], own_id, p)
                 for i in MAIN_IDS
                 if i != own_id and CAP_OUTLINES[i].distance(Point(p)) < 0.5
             ]
-        z = max([rims[lowest]] + [other + MIN_RIM_HIGHER for other in others])
+        z = max([rims[lowest]] + others)
         tag = 'min' if z == rims[lowest] else 'exposure'
     return float(z), tag
 
@@ -510,11 +527,14 @@ def levelling_y(y):
 
 
 def shelf_level():
-    """The shelf's height at x = y = 0. The shelf is as low as c6's lip allows."""
+    """The shelf's height at x = y = 0. The shelf is as low as c6's side lip allows; beside the front half of c6r2,
+    the lip is on its way to the front lip's height.
+    """
     proud = setting('SHELFPROUD', 0.0)
     return max(
         z - proud - SHELF_SLOPE_X * p[0] - SHELF_SLOPE_Y * float(levelling_y(p[1]))
         for p, z in c6_lip_points
+        if local_y(KEY['c6r2'], p) > 0
     )
 
 

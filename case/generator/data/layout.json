@@ -1,0 +1,16 @@
+{
+ "CURL_C0C1": "10.0",
+ "CURL_C2C3": "0.0",
+ "CURL_C4": "5.0",
+ "CURL_C5": "10.0",
+ "ROLL_C4": "5.0",
+ "ROLL_C5": "10.0",
+ "C6_COUNTER": "10.0",
+ "PINKY_STAGGER": "0.0",
+ "THUMB_SIZE": "1.25",
+ "THUMB_SPACING": "1.0",
+ "THUMB_CURVE": "5.0",
+ "UPPER_THUMB_TILT": "4.0",
+ "UPPER_THUMB_HEIGHT": "3.0",
+ "THUMB_DISTANCE": "0.0"
+}

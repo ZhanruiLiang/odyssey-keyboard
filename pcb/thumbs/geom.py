@@ -89,7 +89,7 @@ PAD_EDGE = 0.35  # from a pad to the edge: 0.05 more than the rule
 T_Y0, T_Y1 = -7.1, 7.0  # 0.5 past the hole for the LED
 T_FRONT_MARGIN = 0.5  # past the diode and cap
 T_BACK_MARGIN = 0.85  # past the socket pad
-T_BACK_STRIP = 2.5  # for tracks behind the sockets
+T_BACK_STRIP = 2.5  # for tracks behind the sockets; narrower if the upper keys are close
 
 # ---- joints
 ARM_WIDTH = 3.8  # for 8 tracks
@@ -99,11 +99,13 @@ U_NECK_BEND = 3.0  # length of it that can bend
 HOLDER_HALF = 9.0  # half the width of N's holder
 TAB_PAST_HOLDER = 0.5  # N's tab ends this far past the holder, and only then can the arm bend
 TAB_HALF_WIDTH = ARM_WIDTH / 2 + 0.6
-KAPPA_MAX = 1 / 30.0  # rad/mm, the tightest bend allowed: at a radius of 30 mm the surface stretches by 1 %
+KAPPA_MAX = 1 / 30.0  # rad/mm, the tightest bend allowed for the arm: at a radius of 30 mm the surface stretches by 1 %
+NECK_KAPPA_MAX = 0.06  # and for the necks, as on the key-well board
 
 # ---- the "zone", where the connectors are, in U2's axes; x is measured toward U3
 ZONE_FRONT, ZONE_BACK = 8.0, 26.5
 ZONE_BLOCK_FRONT = U_NECK_Y[1] + SLOT  # front of the part behind U3
+ROOT_Y_MAX = ZONE_BLOCK_FRONT  # the arm starts in front of the connectors
 ZONE_EAST = 31.2  # at least; it goes out to the arm's outer edge
 # the side away from U3: straight, then leaning out to avoid the key-well board
 ZONE_WEST_X, ZONE_WEST_BEND, ZONE_WEST_LEAN = 2.0, 12.1, 0.195
@@ -203,18 +205,18 @@ def u_island(key, sign):
     return island
 
 
-def t_island(key, sign):
+def t_island(key, sign, back_strip):
     """The island of a lower key (T3, T2, N): a rectangle around all its pads."""
     pads = pad_boxes(key, sign)
     xs = [pad.bounds[0] for pad in pads] + [pad.bounds[2] for pad in pads]
     front = max(sign * x for x in xs) + T_FRONT_MARGIN
-    back = max(-sign * x for x in xs) + T_BACK_MARGIN + T_BACK_STRIP
+    back = max(-sign * x for x in xs) + T_BACK_MARGIN + back_strip
     x0, x1 = sorted((sign * front, -sign * back))
     return box(x0, T_Y0, x1, T_Y1)
 
 
-def island_outline(key, sign):
-    return u_island(key, sign) if key in U_KEYS else t_island(key, sign)
+def island_outline(key, sign, back_strip):
+    return u_island(key, sign) if key in U_KEYS else t_island(key, sign, back_strip)
 
 
 class Edge(NamedTuple):
@@ -260,11 +262,12 @@ def t_edges(island, sign):
 class Board:
     """The keys of one half, where they are on the flat board, and the board's parts."""
 
-    def __init__(self, side):
+    def __init__(self, side, back_strip):
         self.frames = key_frames(side)
         self.signs = key_signs(self.frames)
         self.g = self.signs['U2']  # direction of U3 in x
-        self.islands = {key: island_outline(key, self.signs[key]) for key in KEYS}  # in the keys' axes
+        # in the keys' axes
+        self.islands = {key: island_outline(key, self.signs[key], back_strip) for key in KEYS}
         self.poses = {'U2': Pose()}
         unfolded = unfold(self.frames['U2'], self.frames['U3'])
         self.poses['U3'] = Pose(flat_angle(unfolded), *unfolded[:2, 3])
@@ -311,9 +314,9 @@ class ArmRoute:
     u3_outer_x: float
 
 
-def arm_route(board):
+def arm_route(board, root_shift):
     """The zone reaches down beside U3's extension and ends a little behind U3. From there the arm
-    goes on, one slot away from U3.
+    goes on, one slot away from U3. With a root_shift, it starts this much further back.
     """
     u3 = board.flat_island('U3')
     u3_outer = board.outermost(u3)
@@ -321,7 +324,7 @@ def arm_route(board):
     return ArmRoute(
         inner_x=board.g * board.poses['U3']([extension_end])[0][0] + SLOT,
         centre_x=u3_outer + SLOT + ARM_WIDTH / 2,
-        root_y=max(y for _, y in u3.exterior.coords) + LIP_OUT + SLOT,
+        root_y=max(y for _, y in u3.exterior.coords) + LIP_OUT + SLOT + root_shift,
         u3_outer_x=u3_outer,
     )
 
@@ -367,7 +370,9 @@ def plan_tab(board):
 
 @dataclass
 class Arm:
+    route: ArmRoute
     tab_along: float  # where the tab is along N's edge
+    tab_length: float
     tab: object  # on the flat board
     shape: object
     path: np.ndarray  # the arm's middle line
@@ -378,6 +383,11 @@ class Arm:
     islands: dict  # on the flat board
     clearance: float  # gap to the other islands
     n_clearance: float
+
+    def kappa(self, turn, step_factor=4):
+        """Curvature (1 / bend radius) that the turn and the step (an S bend of two arcs) need."""
+        step_kappa = step_factor * abs(self.step) / self.free_length**2
+        return step_kappa + math.radians(turn) / self.free_length
 
 
 def unfold_t_row(board, root, tab_end):
@@ -427,7 +437,9 @@ def make_arm(board, route, plan, along):
     arm_clearance = min(free.distance(island) for island in others)
     tab_clearance = min(tab.distance(island) for island in others)
     return Arm(
+        route=route,
         tab_along=along,
+        tab_length=plan.length,
         tab=tab,
         shape=shape,
         path=path,
@@ -450,8 +462,46 @@ def find_arm(board, route, plan):
         if arm.clearance >= SLOT - 1e-6 and arm.n_clearance >= plan.length - 0.05:
             result = arm
             break
-    assert result is not None, 'no arm path with the slot clearance'
     return result
+
+
+def possible_arms(side):
+    """The boards and arms to choose from, the best first. An arm that starts further back is longer, and so
+    bends less. Lower islands with a narrower strip at the back stay further from the upper keys.
+    """
+    for back_strip in np.arange(T_BACK_STRIP, -1e-6, -0.1):
+        board = Board(side, back_strip)
+        plan = plan_tab(board)
+        root_shift = 0.0
+        while arm_route(board, root_shift).root_y <= ROOT_Y_MAX:
+            arm = find_arm(board, arm_route(board, root_shift), plan)
+            if arm is not None:
+                board.poses = arm.poses
+                yield board, arm
+            root_shift += 0.5
+
+
+def place_arm(side):
+    """The keys on the board, and the arm: the first without a problem. If all have one, the first of all."""
+    first, good = None, None
+    for board, arm in possible_arms(side):
+        first = first or (board, arm)
+        problems = [
+            *check_islands(arm.islands),
+            *check_lips(arm.islands, make_lips(board)),
+            *check_arm_bend(board, arm),
+        ]
+        if not problems:
+            good = board, arm
+            break
+    if first is None:
+        sys.exit(
+            'the thumb board has no room for the arm between the upper and the lower thumb keys:'
+            ' move the thumb options in [layout] closer to their defaults'
+        )
+    board, arm = good or first
+    board.poses = arm.poses
+    return board, arm
 
 
 # ---------------------------------------------------------------- zone and joints
@@ -510,8 +560,8 @@ def add_u_neck(board):
     )
 
 
-def add_arm(board, route, plan, arm, zone):
-    """Add the arm to the board, and check that it need not bend more tightly than allowed."""
+def add_arm(board, arm, zone):
+    """Add the arm to the board."""
     board.add_part(arm.shape, owner='arm')
     bending = LineString(arm.path[:-1]).buffer(ARM_WIDTH / 2 + 0.2, cap_style=2, join_style=2)
     board.no_vias.append(
@@ -519,9 +569,6 @@ def add_arm(board, route, plan, arm, zone):
     )
     turn = board.dihedral('U2', 'N')
     length = arm.free_length
-    # curvature (1 / bend radius) that the step (an S bend of two arcs) and the turn need
-    kappa = 4 * abs(arm.step) / length**2 + math.radians(turn) / length
-    kappa_cubic = 6 * abs(arm.step) / length**2 + math.radians(turn) / length
     board.joints.append(
         {
             'kind': 'arm',
@@ -531,20 +578,17 @@ def add_arm(board, route, plan, arm, zone):
             'h': arm.step,
             'gap': length,
             'width': ARM_WIDTH,
-            'kappa': kappa,
-            'kappa_cubic': kappa_cubic,  # the tightest bend, if the S is a cubic curve
+            'kappa': arm.kappa(turn),
+            'kappa_cubic': arm.kappa(turn, 6),  # the tightest bend, if the S is a cubic curve
             'n_root_y': arm.tab_along,
-            'n_tab': plan.length,
+            'n_tab': arm.tab_length,
             'arm_clear': arm.clearance,
             'excess': arm.excess,
-            'arm_x': board.g * route.centre_x,
-            'slots': (route.centre_x - ARM_WIDTH / 2 - route.u3_outer_x,),
+            'arm_x': board.g * arm.route.centre_x,
+            'slots': (arm.route.centre_x - ARM_WIDTH / 2 - arm.route.u3_outer_x,),
             'path': arm.path.tolist(),
             'where': 'zone outer end -> U3 outer side -> N outer side',
         }
-    )
-    assert kappa <= KAPPA_MAX, (
-        f'arm kappa {kappa:.4f} > {KAPPA_MAX:.4f} rad/mm (bend radius < 30 mm)'
     )
 
 
@@ -695,6 +739,34 @@ def check_islands(islands):
             yield f'islands {a} {b} {distance:.2f} mm apart'
 
 
+def check_lips(islands, lips):
+    for lip in lips:
+        for key in KEYS:
+            distance = islands[key].distance(Polygon(lip['flat']))
+            if key != lip['key'] and too_close(distance):
+                yield f"{lip['key']}'s {lip['end']} lip is {distance:.2f} mm from island {key}"
+
+
+def check_arm_bend(board, arm):
+    kappa = arm.kappa(board.dihedral('U2', 'N'))
+    if kappa > KAPPA_MAX:
+        yield (
+            f'the arm between the upper and the lower keys bends to a radius of {1 / kappa:.0f} mm,'
+            f' but {1 / KAPPA_MAX:.0f} is the least: lower upper_thumb_height or upper_thumb_tilt,'
+            ' or move thumb_curve closer to its default'
+        )
+
+
+def check_necks(joints):
+    for joint in joints:
+        if joint['kind'] == 'neck' and joint['kappa'] > NECK_KAPPA_MAX:
+            yield (
+                f"the board between {joint['A']} and {joint['B']} bends to a radius of"
+                f" {1 / joint['kappa']:.0f} mm, but {1 / NECK_KAPPA_MAX:.0f} is the least:"
+                ' move thumb_curve closer to its default'
+            )
+
+
 def check_arm(arm, zone):
     outside_zone = arm.shape.difference(zone)
     for key in ('U3', 'T2', 'T3'):
@@ -787,11 +859,8 @@ def print_report(side, board, outline, problems):
 
 
 def build(side):
-    board = Board(side)
-    route = arm_route(board)
-    plan = plan_tab(board)
-    arm = find_arm(board, route, plan)
-    board.poses = arm.poses
+    board, arm = place_arm(side)
+    route = arm.route
 
     for key in KEYS:
         board.add_part(arm.islands[key], owner=key)
@@ -801,7 +870,7 @@ def build(side):
     board.add_part(zone, owner='U2')
     board.add_part(u3_extension, owner='U3')
     add_u_neck(board)
-    add_arm(board, route, plan, arm, zone)
+    add_arm(board, arm, zone)
     for a, b in T_NECKS:
         add_t_neck(board, a, b)
     lips = make_lips(board)
@@ -812,7 +881,10 @@ def build(side):
     outline, outline_rings = make_outline(unary_union(board.parts + lip_shapes))
     problems = [
         *check_islands(arm.islands),
+        *check_lips(arm.islands, lips),
         *check_arm(arm, zone),
+        *check_arm_bend(board, arm),
+        *check_necks(board.joints),
         *check_zone(zone, arm.islands['U3'], u3_extension),
         *check_outline(outline),
     ]

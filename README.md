@@ -36,12 +36,12 @@ differ, so you order six designs. See [Order the boards](#order-the-boards).
 
 ### Parts to print
 
-| Part                                | Qty                  | File                                            |
-| ----------------------------------- | -------------------- | ----------------------------------------------- |
-| Case                                | 1 per half           | `bin/case/case_L.3mf`, `case_R.3mf`             |
-| Palm rest                           | 1 per half           | `bin/case/palm_L.3mf`, `palm_R.3mf`             |
-| Case cover                          | 1 per half           | `bin/case/cover_case_L.3mf`, `cover_case_R.3mf` |
-| Palm-rest cover                     | 1 per half           | `bin/case/cover_palm_L.3mf`, `cover_palm_R.3mf` |
+| Part                                | Qty                  | File                                                  |
+| ----------------------------------- | -------------------- | ----------------------------------------------------- |
+| Case                                | 1 per half           | `bin/case/case_L.3mf`, `case_R.3mf`                   |
+| Palm rest                           | 1 per half           | `bin/case/palm_L.3mf`, `palm_R.3mf`                   |
+| Case cover                          | 1 per half           | `bin/case/cover_case_L.3mf`, `cover_case_R.3mf`       |
+| Palm-rest cover                     | 1 per half           | `bin/case/cover_palm_L.3mf`, `cover_palm_R.3mf`       |
 | Logo plate (instead of the display) | 1 per half, optional | `bin/case/display_plate_L.3mf`, `display_plate_R.3mf` |
 
 ### Bill of materials
@@ -49,35 +49,35 @@ differ, so you order six designs. See [Order the boards](#order-the-boards).
 The flat cables (FFC: flexible flat cable, 1.0 mm pitch) connect the key-well and thumb boards to the controller
 board.
 
-| Part                                   | Quantity (whole keyboard, both halves) | Notes                                                                                                                                                  |
-| -------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| MX-compatible switch                   | 74 (37 per half)                       | 3-pin or 5-pin; open: model                                                                                                                             |
-| Keycap                                 | 74: 68 x 1u, 6 x 1.25u                 | MX-stem keycaps; the 1.25u caps go on the three lower thumb keys; open: profile                                                                        |
-| Hot-swap socket                        | 74                                     | Kailh-compatible MX hot-swap socket, one per key; open: confirm it fits both the key-well and the thumb footprint                                      |
-| RGB LED                                | 74                                     | SK6812MINI-E LED, reverse mount, one per key                                                                                                           |
-| Diode                                  | 74                                     | 1N4148W signal diode, SOD-123, one per key                                                                                                             |
-| Capacitor                              | 74                                     | 100 nF, 16 V, X7R, 0402, one per key                                                                                                                   |
-| Flat-cable connector, 16-pin           | 4                                      | 1.0 mm pitch FFC connector, dual contact, straight through-hole, non-ZIF; key-well board and controller board                                          |
-| Flat-cable connector, 10-pin           | 4                                      | same type, 10-pin; thumb board and controller board                                                                                                    |
-| Flat-cable connector, 8-pin            | 2 (optional)                           | same type, 8-pin; add-on port on the controller board, not needed for the keyboard or the display                                                      |
-| Flat cable, 16-pin                     | 2                                      | 1.0 mm pitch FFC, 150 or 200 mm; key-well board to controller board; open: which length                                                                |
-| Flat cable, 10-pin                     | 2                                      | 1.0 mm pitch FFC, 100 or 150 mm; thumb board to controller board; open: which length                                                                   |
-| Pin header 2x40, 2.54 mm               | 1 (2 for hand wiring)                  | broken up for the 2x4 display header; all header positions for hand wiring                                                                             |
-| JST PH 2-pin socket, vertical          | 4                                      | through-hole; battery and power-switch sockets on the controller board                                                                                 |
-| JST PH 2-pin lead, pre-crimped, 200 mm | 2                                      | 26 AWG, single-ended; back-wall power switch to controller board, trimmed to length                                                                    |
-| Controller                             | 2                                      | nice!nano v2 (nRF52840)                                                                                                                                |
-| Controller socket                      | 2 sets                                 | Pro Micro size sockets for the nice!nano; open: part                                                                                                   |
-| Reset button                           | 2                                      | SMD tact switch for the SKQG footprint; open: confirm the part                                                                                         |
-| Slide switch, back wall                | 2                                      | SPDT through-hole slide switch, 23.2 mm body; the wall cutout is sized for it                                                                          |
-| USB-C panel extender                   | 2                                      | USB-C male-to-female panel-mount extender, 32 x 7 mm plate with two #4-40 holes; open: confirm a source                                                |
-| LiPo battery                           | 2                                      | with a JST PH 2.0 plug; at most 6 mm thick and 40 mm wide, for example the 503450 size                                                                 |
-| OLED display                           | 2 (optional)                           | 0.91 in 128x32 I2C OLED, SSD1306                                                                                                                       |
-| Dupont jumper wire, female-female      | 8 (optional, 4 per display)            | display to controller board; open: length                                                                                                              |
-| M3 heat-set insert                     | 16                                     | 5.7 mm long, 4.6 mm outer diameter; take the cover screws; the holes are sized for it (other sizes: [Change the case](#change-the-case))               |
-| M3 countersunk screw (ISO 10642)       | 16                                     | bottom covers; open: length                                                                                                                            |
-| M3 countersunk screw (ISO 10642)       | 4                                      | palm rest to case; open: length                                                                                                                        |
-| M3 hex nut                             | 4                                      | 5.5 mm across flats; palm rest to case                                                                                                                 |
-| #4-40 screw and nut                    | 4 each                                 | USB-C extender; open: length (15 mm noted in the design)                                                                                               |
+| Part                                | Qty                         | Model                                                                | Store                                                                                                                                                                                          | Notes                                                                           |
+| ----------------------------------- | --------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| MX-compatible switch                | 74 (37 per half)            | any MX, 3-pin or 5-pin                                               | [splitkb](https://splitkb.com/collections/switches)                                                                                                                                            |                                                                                 |
+| Keycap                              | 74: 68 x 1u, 6 x 1.25u      | any MX-stem set                                                      | [splitkb](https://splitkb.com/collections/keycaps); 1.25u: [SP Keyboards](https://spkeyboards.com/products/dsa-1-25-space)                                                                     | The 1.25u caps go on the three lower thumb keys; other sizes: `thumb_key_size`  |
+| Hot-swap socket                     | 74                          | Kailh CPG151101S11 (MX)                                              | [splitkb](https://splitkb.com/products/kailh-hotswap-sockets)                                                                                                                                  | Take the MX type, not Choc                                                      |
+| RGB LED                             | 74                          | Opsco SK6812MINI-E                                                   | [LCSC](https://www.lcsc.com/product-detail/C5149201.html)                                                                                                                                      | Reverse mount: it shines through the board                                      |
+| Diode                               | 74                          | 1N4148W, SOD-123                                                     | [LCSC](https://www.lcsc.com/product-detail/Switching-Diode_Diodes-Incorporated-1N4148W-7-F_C83528.html)                                                                                        |                                                                                 |
+| Capacitor                           | 74                          | 100 nF, 16 V, X7R, 0402, for example Samsung CL05B104KO5NNNC         | [LCSC](https://www.lcsc.com/product-detail/C1525.html)                                                                                                                                         |                                                                                 |
+| Flat-cable connector, 16-pin        | 4                           | HDGC 1.0-B-16P                                                       | [LCSC](https://lcsc.com/product-detail/FFC-FPC-Flat-Flexible-Connector-Assemblies_HDGC-1-0-B-16P_C2915479.html)                                                                                | Must be the through-hole type: 1.0-B-16PB and -16PWB don't fit                  |
+| Flat-cable connector, 10-pin        | 4                           | HDGC 1.0-B-10P                                                       | [LCSC search](https://www.lcsc.com/search?q=HDGC%201.0-B-10P)                                                                                                                                  |                                                                                 |
+| Flat-cable connector, 8-pin         | 2 (optional)                | HDGC 1.0-B-8P                                                        | [LCSC search](https://www.lcsc.com/search?q=HDGC%201.0-B-8P)                                                                                                                                   | Add-on port; not needed for the keyboard or the display                         |
+| Flat cable, 16-pin                  | 2                           | any 1.0 mm pitch FFC, 200 mm                                         | [LCSC](https://www.lcsc.com/product-detail/C12157.html)                                                                                                                                        | Key-well board to controller board                                              |
+| Flat cable, 10-pin                  | 2                           | any 1.0 mm pitch FFC, 150 mm                                         | [LCSC](https://www.lcsc.com/product-detail/ffc-cable-flexible-flat-cable_shou-han-ffc-1-0-10p-150mm_C6936403.html)                                                                             | Thumb board to controller board                                                 |
+| Pin header, 2x40                    | 1 (2 for hand wiring)       | any 2.54 mm header                                                   | [LCSC](https://www.lcsc.com/product-detail/C2333.html)                                                                                                                                         | Break off a 2x4 piece for each display                                          |
+| JST PH 2-pin socket, vertical       | 4                           | JST B2B-PH-K                                                         | [LCSC](https://www.lcsc.com/product-detail/C131337.html)                                                                                                                                       |                                                                                 |
+| JST PH 2-pin lead, pre-crimped      | 2                           | any, with a JST PHR-2 plug; 26 AWG, 200 mm                           | [BerryBase](https://www.berrybase.de/en/cable-lipo-compatible-with-2-pin-jst-ph-2.0mm-connector-awg26-20cm)                                                                                    | Back-wall power switch to controller board; trim to length                      |
+| Controller                          | 2                           | nice!nano v2                                                         | [splitkb](https://splitkb.com/products/nice-nano), [Typeractive](https://typeractive.xyz/products/nice-nano)                                                                                   |                                                                                 |
+| Controller socket                   | 4 (2 per controller)        | any 1x12 female header, 2.54 mm, 8.5 mm tall                         | [LCSC](https://www.lcsc.com/product-detail/C2905419.html)                                                                                                                                      | Not the low-profile type: the case has the controller's USB port at this height |
+| Reset button                        | 2                           | Alps Alpine SKQGABE010                                               | [LCSC](https://www.lcsc.com/product-detail/C115351.html)                                                                                                                                       |                                                                                 |
+| Slide switch, back wall             | 2                           | G-Switch SS-12F13-G070                                               | [LCSC](https://www.lcsc.com/product-detail/C2848930.html)                                                                                                                                      | The wall cutout is sized for it                                                 |
+| USB-C panel extender                | 2                           | CoolGear CG-U3CMCF-PM                                                | [CoolGear](https://www.coolgear.com/?p=11118), [DigiKey](https://www.digikey.com/en/products/detail/coolgear/CG-U3CMCF-PM/13561470)                                                            | The wall cutout is sized for it                                                 |
+| LiPo battery                        | 2                           | any 503450 size with a JST PH plug                                   | [Eckstein](https://eckstein-shop.de/V-TEC-Battery-EN)                                                                                                                                          | **At most 6 mm thick and 40 mm wide. Check the plug's polarity**                |
+| OLED display                        | 2 (optional)                | any 0.91 in 128x32 I2C module, SSD1306                               | [TinyTronics](https://www.tinytronics.nl/en/displays/oled/0.91-inch-oled-display-128*32-pixels-white-i2c), [AZ-Delivery](https://www.az-delivery.de/en/products/0-91-zoll-i2c-oled-display)    | Its circuit board must be 38 x 12 mm                                            |
+| Dupont jumper wire, female-female   | 8 (optional, 4 per display) | any, 200 mm                                                          | [TinyTronics](https://www.tinytronics.nl/en/cables-and-connectors/cables-and-adapters/prototyping-wires/dupont-compatible-and-jumper/dupont-jumper-wire-female-female-20cm-10-wires)           |                                                                                 |
+| M3 heat-set insert                  | 16                          | any 5.7 mm long, 4.6 mm outer diameter, for example ruthex RX-M3x5.7 | [3DJake](https://www.3djake.com/ruthex/threaded-insert-m3-100-pieces)                                                                                                                          | For another size, see [Change the case](#change-the-case)                       |
+| M3 countersunk screw, bottom covers | 16                          | M3 x 8 mm, ISO 10642                                                 | [Accu](https://accu-components.com/us/countersunk-socket-head-screws/5423-SSK-M3-8-A2)                                                                                                         | Not longer: a 10 mm screw hits the end of the hole                              |
+| M3 countersunk screw, palm rest     | 4                           | M3 x 10 mm, ISO 10642                                                | [Accu](https://accu-components.com/us/countersunk-socket-head-screws/5424-SSK-M3-10-A2)                                                                                                        |                                                                                 |
+| M3 hex nut, palm rest               | 4                           | 5.5 mm across flats (ISO 4032)                                       | [Accu](https://accu-components.com/us/hexagon-nuts/7888-HPN-M3-A2)                                                                                                                             |                                                                                 |
+| #4-40 screw and nut, USB-C extender | 4 each                      | #4-40 x 3/8 in (9.5 mm) pan head                                     | DigiKey: [screw](https://www.digikey.com/en/products/detail/b-f-fastener-supply/PMS-440-0038-PH/274992), [nut](https://www.digikey.com/en/products/detail/keystone-electronics/7248-3/2746551) |                                                                                 |
 
 ### Tools
 
@@ -190,8 +190,7 @@ Each signal must meet the same signal at the other end: LED data to LED data, gr
 face of the cable can be up, because the connectors have contacts on both sides. What matters is which end of one
 connector meets which end of the other.
 
-Every connector has a square pad and a printed "1" at pin 1. **Pin 1 is LED data on every board, so pin 1 goes to pin
-1.** Pin 2 is ground and pin 3 is power.
+Every connector has a square pad and a printed "1" at pin 1. **Pin 1 is LED data on every board, so pin 1 goes to pin 1.** Pin 2 is ground and pin 3 is power.
 
 Directions below are for the boards mounted in the case, seen from above.
 
@@ -266,7 +265,7 @@ Kp layer, right half (Space types 0; the other keys stay as on the base layer):
 
 | Row | Inner     |     |          |      |     |       | Outer |
 | --- | --------- | --- | -------- | ---- | --- | ----- | ----- |
-| 1   | Mod layer | 6   | Num Lock | =    | /   | *     | -     |
+| 1   | Mod layer | 6   | Num Lock | =    | /   | \*    | -     |
 | 2   | (free)    | Y   | 7        | 8    | 9   | -     | \     |
 | 3   | (free)    | H   | 4        | 5    | 6   | +     | '     |
 | 4   |           | N   | 1        | 2    | 3   | Enter | Shift |
@@ -320,20 +319,10 @@ left and for the right half, and the right half in flipped portrait.
 
 ## Change the case
 
-The case is generated from the settings in `odyssey.toml`. These are the ones you are most likely to change (lengths in
-mm):
-
-| Setting                                          | Default        | Description                                                                      |
-| ------------------------------------------------ | -------------- | -------------------------------------------------------------------------------- |
-| `insert_diameter`, `insert_length`               | 4.6, 5.7       | Size of your heat-set inserts                                                    |
-| `rim_side`, `rim_front`, `rim_back`, `rim_thumb` | 4.5, 3, 5, 2.5 | Height of the case edges around the keys                                         |
-| `side_lift`                                      | 2              | How much the left and right sides are raised, to hide more of the switches       |
-| `format` (under `[output]`)                      | `"3mf"`        | `"stl"` also writes STL files                                                    |
-| `display_window`                                 | true           | `false` leaves out the display window                                            |
-| `key_clearance`                                  | 1.0            | Gap around each keycap                                                           |
-| `palm_length`                                    | 85             | How far the palm rest reaches in front of the keys                               |
-| `palm_apex_height`, `palm_front_height`          | 30, 18         | Palm rest height at its highest point and at its front edge                      |
-| `usb_cable_bend_radius`                          | 10             | Room for the USB cable behind the controller board; raise it for a stiffer cable |
+The case is generated from the settings in [`odyssey.toml`](odyssey.toml). Every value in it is the default: delete a
+line to go back to it. To keep several versions, copy the file and build with `--config FILE`. A value outside its
+range is refused before anything is built. An extreme value inside it can still make the build stop; the message
+names the setting to change.
 
 The build runs on Linux. It needs Python 3.14 and [Flatpak](https://flatpak.org), which installs Blender:
 
@@ -345,19 +334,188 @@ flatpak install flathub org.blender.Blender
 ```
 
 The new parts go to `bin/case/`. The build takes about 5 minutes and up to 10 GB of memory. With `--low-memory` (Linux
-with systemd only), a build that needs more is stopped before it can freeze your computer. The comments in
-[`odyssey.toml`](odyssey.toml) explain all the settings.
+with systemd only), a build that needs more is stopped before it can freeze your computer.
+
+### Case settings
+
+These are under `[case]`. They change only the printed parts, never the boards. Lengths are in mm.
+
+#### Output
+
+Under `[output]`.
+
+| Setting  | Default      | What it does                                                                                        |
+| -------- | ------------ | --------------------------------------------------------------------------------------------------- |
+| `format` | `"3mf"`      | The parts are always written as 3MF. `"stl"`, `"obj"` or `"ply"` writes them in that format as well |
+| `halves` | `["L", "R"]` | Which halves to write: `["L"]`, `["R"]` or both                                                     |
+
+#### Keys and lips
+
+A plate is the surface a switch clips into. A lip is the edge of the case around the keys.
+
+| Setting         | Default | What it does                                                                                                                                                                                               |
+| --------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key_clearance` | 1.0     | Gap between each keycap and the edge of its opening, 0 to 2                                                                                                                                                |
+| `keycap_height` | 16.0    | Height of the space kept free above each plate for the keycap. Raise it for tall keycaps                                                                                                                   |
+| `rim_side`      | 4.5     | Height of the left and right lips above the plates                                                                                                                                                         |
+| `rim_front`     | 3.0     | Height of the lip in front of the bottom row                                                                                                                                                               |
+| `rim_back`      | 5.0     | Height of the lip behind the number row                                                                                                                                                                    |
+| `rim_thumb`     | 2.5     | Height of the lip around the thumb keys                                                                                                                                                                    |
+| `side_lift`     | 2.0     | Raises the left and right sides of the case above those lips, to hide more of the switches. The palm rest, front and back stay as they are. Below about 1.3 the inner side still rises 1.3, to stay smooth |
+
+#### Outline
+
+| Setting              | Default | What it does                                                                                                |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `back_margin`        | 9.0     | Width of the case behind the number-row keycaps, where it is narrowest. Keep it at 7 or more                |
+| `pinky_margin`       | 11.0    | Width of the case beside the outer pinky column                                                             |
+| `thumb_margin`       | 10.0    | Width of the case outside the thumb keys, up to 13. More makes a second hump on the palm rest               |
+| `corner_radius`      | 20.0    | Radius of the two back corners, up to 38. Above about 25 the back moves out to keep room for the controller |
+| `palm_corner_radius` | 25.0    | Radius of the palm rest's front corner on the pinky side. The inner front corner is 1.25 times this         |
+| `top_edge_round`     | 2.5     | Radius of the round on the outer top edge                                                                   |
+| `opening_edge_round` | 1.5     | Radius of the round on the edges of the key openings                                                        |
+
+#### Palm rest
+
+The heights are measured from the desk on the finished top surface.
+
+| Setting                   | Default | What it does                                                                                                                                                                             |
+| ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `palm_length`             | 85.0    | How far the palm rest reaches in front of the lowest key                                                                                                                                 |
+| `palm_apex_height`        | 45.3    | Height of the highest point, in front of the main thumb key, 43.9 to 47.8                                                                                                                |
+| `palm_apex_offset`        | -9.5    | Where that highest point is, sideways: how far to the inner side of the main thumb key's middle, -25 to 10. Below 0 it moves towards the pinky. The ridge runs from it to the front edge |
+| `palm_inner_slope`        | 8.0     | How steeply, in degrees, the front half of the palm rest falls from the ridge to the inner side, 3 to 12. Nearer to the thumbs it follows the edge of their opening                      |
+| `palm_front_height`       | 28.7    | Height at the front edge, below the ridge                                                                                                                                                |
+| `palm_front_pinky_height` | 20.4    | Height at the front corner on the pinky side                                                                                                                                             |
+| `split_offset`            | 7.0     | Distance from the key openings forward to the seam between case and palm rest, at least. The seam moves further forward where a cover screw needs the room                               |
+| `split_chamfer`           | 0.8     | 45 degree chamfer on both visible edges of the seam                                                                                                                                      |
+| `nut_width`               | 5.7     | Width of the pockets for the palm rest's M3 nuts: 5.5 across flats plus 0.2 clearance                                                                                                    |
+
+#### Shell
+
+| Setting           | Default | What it does                                                                  |
+| ----------------- | ------- | ----------------------------------------------------------------------------- |
+| `top_skin`        | 3.0     | Thickness of the top of the case                                              |
+| `skin_min`        | 1.2     | Where the boards need room, the top gets thinner, but never thinner than this |
+| `board_clearance` | 0.5     | Gap between the boards and the inside of the top                              |
+| `wall_thickness`  | 3.0     | Thickness of the outer wall                                                   |
+
+#### Bottom covers and inserts
+
+Each cover is held by M3 countersunk screws in heat-set inserts.
+
+| Setting               | Default | What it does                                                                            |
+| --------------------- | ------- | --------------------------------------------------------------------------------------- |
+| `cover_thickness`     | 3.0     | Thickness of the cover plates                                                           |
+| `cover_clearance`     | 0.2     | Gap around each cover in its recess, and between the case cover and the palm-rest cover |
+| `cover_ledge`         | 2.5     | Width of the ledge the cover rests on                                                   |
+| `insert_diameter`     | 4.6     | Outer diameter of your heat-set inserts                                                 |
+| `insert_length`       | 5.7     | Length of your heat-set inserts                                                         |
+| `insert_hole`         | 4.45    | Diameter of the hole for an insert. Commented out: it follows `insert_diameter` - 0.15  |
+| `insert_hole_depth`   | 6.7     | Depth of that hole. Commented out: it follows `insert_length` + 1.0                     |
+| `ear_diameter`        | 11.0    | Diameter of the posts that hold the inserts                                             |
+| `screw_hole`          | 3.4     | Diameter of the screw holes in the covers                                               |
+| `screw_head_diameter` | 6.9     | Width of the countersink for the screw heads. An ISO 10642 M3 head is at most 6.72      |
+
+#### Back wall and controller
+
+| Setting                 | Default | What it does                                                                                                                           |
+| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `usb_port_height`       | 13.0    | Height of the middle of the USB-C port above the desk                                                                                  |
+| `usb_port_x`            | 57.5    | Sideways position of the USB-C port. Commented out: it follows the controller board                                                    |
+| `switch_offset`         | 31.9    | Distance along the back wall from the USB-C port to the power switch. Below 0 the switch is on the other side of the port              |
+| `switch_clearance`      | 0.35    | Gap around the power switch's lever                                                                                                    |
+| `battery_slot`          | 6.0     | Height of the slot for the battery under the controller board                                                                          |
+| `rail_clearance`        | 0.35    | Gap between the controller board and the rails over it                                                                                 |
+| `reserve_header_space`  | true    | Keeps room for pin headers on the boards' 2x8 and 2x5 positions, for hand wiring                                                       |
+| `usb_cable_bend_radius` | 10.0    | How tightly the USB cable from the back wall to the controller may bend. A larger radius, for a stiffer cable, moves the board forward |
+
+#### Display
+
+| Setting               | Default | What it does                                                                                    |
+| --------------------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `display_window`      | true    | A window for the 0.91 in 128x32 OLED display. `false` leaves it out: then print the logo plates |
+| `display_wall_margin` | 10.1    | Distance from the rounded edge of the inner side wall to the window, 0.9 to 13.9                |
+
+#### Build
+
+| Setting              | Default | What it does                                                                                   |
+| -------------------- | ------- | ---------------------------------------------------------------------------------------------- |
+| `surface_resolution` | 0.3     | Grid step of the top surface. Smaller is finer and slower                                      |
+| `skin_map`           | true    | Writes `skin_map.png`, a picture of how thick the top of the case is                           |
+| `flex_renders`       | true    | Writes `flexcav_sections.png` and `flexcav_bottom.png`, pictures of the boards inside the case |
+
+#### Any other setting
+
+Every number in `case/generator/stages/` that is read with `setting('NAME', default)` can be set under
+`[case.advanced]`, by that name. Nothing checks these values.
+
+### Move the keys
+
+The settings under `[layout]` move keys. Moved keys need new key-well and thumb boards, and a new case: boards made
+for another layout don't fit. The controller board stays the same. Lengths are in mm.
+
+#### Columns
+
+The columns are `c0` and `c1` (little finger), `c2` (ring finger), `c3` (middle finger), `c4` and `c5` (index finger)
+and `c6`, the short column on the inner side. Each column is an arc of keys, number row at the back. Angles are in
+degrees.
+
+| Setting           | Default | Range   | What it does                                                                                                                                             |
+| ----------------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `curl_c0_c1`      | 10      | 5 to 20 | How much further the top two keys of `c0` and `c1` curl up towards you, on top of the arc. Half of it is between rows 2 and 1, half between rows 1 and 0 |
+| `curl_c2_c3`      | 0       | 0 to 10 | The same for `c2` and `c3`                                                                                                                               |
+| `curl_c4`         | 5       | 0 to 5  | The same for `c4`. More would put its number-row key over `c3`                                                                                           |
+| `curl_c5`         | 10      | 0 to 14 | The same for `c5` and `c6`                                                                                                                               |
+| `roll_c4`         | 5       | 0 to 8  | How far `c4` tilts sideways into the well: its inner edge rises. `c5` and `c6` tilt with it                                                              |
+| `roll_c5`         | 10      | 4 to 14 | How far `c5` tilts into the well in total                                                                                                                |
+| `c6_counter_roll` | 10      | 8 to 20 | How much of `c5`'s tilt `c6` takes back, so that it is flatter than `c5`                                                                                 |
+| `pinky_stagger`   | 0       | -2 to 6 | How much further, in mm, `c0` and `c1` sit towards you, along their arc. Below 0 they move away from you                                                 |
+
+#### Thumb keys
+
+There are five: `T3`, `T2` and `N` in the lower row, from the key well inwards, and `U2` and `U3` behind `T2` and `N`.
+
+| Setting              | Default | Range          | What it does                                                                                                          |
+| -------------------- | ------- | -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `thumb_distance`     | 0       | 0 to 10        | How much further, in mm, the thumb keys sit from the key well. 0 is as close as they fit                              |
+| `thumb_key_size`     | 1.25    | 1, 1.25 or 1.5 | Length of the three lower thumb keys, in keyboard units. Buy six keycaps of that size instead of 1.25u                |
+| `thumb_spacing`      | 1       | 1 to 4         | Gap, in mm, between the switch holders of those three keys                                                            |
+| `thumb_curve`        | 5       | 0 to 8         | How much more each of those three keys slopes down to the inner side than the one before, in degrees. 0 is a flat row |
+| `upper_thumb_tilt`   | 4       | 0 to 15        | How far `U2` and `U3` tilt towards you, in degrees                                                                    |
+| `upper_thumb_height` | 3       | 0 to 4         | How much higher, in mm, `U2` and `U3` are than the keys in front of them                                              |
+
+#### Apply a layout
+
+Change the values in `odyssey.toml`, then run these in order:
+
+```sh
+.venv/bin/python tools/assets.py inputs
+.venv/bin/python -m odyssey build pcb
+.venv/bin/python -m odyssey build case
+```
+
+1. `tools/assets.py inputs` works out the new key positions and switch holders. It stops if two keys come too close.
+2. `build pcb` makes the new boards with their copper tracks and checks them in KiCad. It takes about 2 hours and
+   needs everything listed in [How the code is organised](#how-the-code-is-organised).
+3. `build case` builds the case around the new keys and boards. It stops if the boards would not fit or could not be
+   put in.
+
+Until all three have run, `build case` warns that the layout is not applied, or stops because the boards belong to
+other keys. Then order the new boards from `bin/pcb/` and print the new case. The board sizes in
+[Order the boards](#order-the-boards) are those of the default layout. To go back to it, undo the change in
+`odyssey.toml` and run `git restore case/generator/data pcb bin/pcb`.
 
 ## How the code is organised
 
 `.venv/bin/python -m odyssey build all` makes everything in `bin/`, in this order:
 
-| Step       | What it does                                                        | Code                                 |
-| ---------- | ------------------------------------------------------------------- | ------------------------------------ |
-| `case`     | computes the case's shape, checks it and writes the files to print  | `case/generator/`, `case/checks/`    |
-| `pcb`      | makes the circuit boards in KiCad, with their copper tracks         | `pcb/well/`, `thumbs/`, `controller/`|
-| `firmware` | compiles the ZMK firmware in a container                            | `firmware/`                          |
-| `renders`  | makes the pictures at the top of this page, in Blender              | `tools/render/`                      |
+| Step       | What it does                                                       | Code                                  |
+| ---------- | ------------------------------------------------------------------ | ------------------------------------- |
+| `case`     | computes the case's shape, checks it and writes the files to print | `case/generator/`, `case/checks/`     |
+| `pcb`      | makes the circuit boards in KiCad, with their copper tracks        | `pcb/well/`, `thumbs/`, `controller/` |
+| `firmware` | compiles the ZMK firmware in a container                           | `firmware/`                           |
+| `renders`  | makes the pictures at the top of this page, in Blender             | `tools/render/`                       |
 
 You can also run one step, for example `.venv/bin/python -m odyssey build pcb`. The command is in `odyssey.py`. Logs
 and half-finished files go to `out/`. `case`, `pcb` and `renders` also remake the 3D models in `bin/case/`.

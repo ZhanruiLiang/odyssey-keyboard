@@ -35,6 +35,7 @@ Provides: STEPS, step_walls             the steps; their walls behind the number
           main_opening                  the opening of the main well
           thumb_opening                 the thumbs' opening, outside the main well
           thumb_hull_opening            the thumbs' opening with the part inside the main well
+          SLOPE_U2, U2_EXTENSION        U2, moved next to B if it is farther out; how far it was moved
           joined_opening                both openings, joined into one
           straight_c6_opening           column c6's opening with its straight edges
           straight_c6_main_opening      the main opening with those edges
@@ -65,6 +66,8 @@ SWITCH_HALF = 8.98  # half width of the switch space below the holder
 # thickness of the case over the high column's boards; GRID_ALLOWANCE allows for the coarse grid
 GRID_ALLOWANCE = setting('STEPM', setting('RES', 0.3) * np.sqrt(2))
 BOARD_COVER = SKIN_MIN + SKIN_BOARD_GAP + GRID_ALLOWANCE
+# the band covers the board with at least this much of that allowance: its line bends into the well's
+BAND_COVER = min(setting('STEPBCOV', 0.08), GRID_ALLOWANCE)
 WINDOW = max(int(round(LIMIT_SMOOTHING / STATION_SPACING)), 1)  # LIMIT_SMOOTHING as a number of stations
 NO_LIMIT = 9.0  # mm; stands for "unlimited"
 
@@ -471,7 +474,8 @@ def straighten_band(S):
     in_band = np.nonzero(S['band'] & S['ok'])[0]
     S['pull'], S['bneed'] = None, None
     if len(in_band):
-        # the highest line a + b t that stays below the limits (above its target, height gains nothing)
+        # The highest line a + b t that stays below the limits (above its target, height gains nothing).
+        # If it doesn't cover the board but a line can, it must: it may rise to the back, away from the board.
         n = len(in_band)
         t = (in_band - n_band) * STATION_SPACING
         board_need, upper = or_unlimited(need[in_band], -NO_LIMIT), S['up_raw'][in_band]
@@ -480,13 +484,22 @@ def straighten_band(S):
         below_line = np.c_[-np.ones(n), -t, np.eye(n)]
         line_below_upper = np.c_[np.ones(n), t, np.zeros((n, n))]
         max_tilt = setting('STEPBTILT', 0.15)
-        fit = linprog(
-            np.r_[0.0, 0.0, -np.ones(n)],
-            A_ub=np.r_[below_line, line_below_upper],
-            b_ub=np.r_[np.zeros(n), upper],
-            bounds=[(None, None), (-max_tilt, max_tilt)] + [(None, value) for value in target],
-            method='highs',
-        )
+        cover = board_need - (GRID_ALLOWANCE - BAND_COVER) * np.sqrt(1 + S['lam0'] ** 2)
+
+        def highest_line(least):
+            # least: the line must be at least this high
+            return linprog(
+                np.r_[0.0, 0.0, -np.ones(n)],
+                A_ub=np.r_[below_line, line_below_upper, -line_below_upper[: len(least)]],
+                b_ub=np.r_[np.zeros(n), upper, -least],
+                bounds=[(None, None), (-max_tilt, max_tilt)] + [(None, value) for value in target],
+                method='highs',
+            )
+
+        fit = highest_line(np.zeros(0))
+        if fit.success and np.any(fit.x[0] + fit.x[1] * t < cover):
+            covering = highest_line(cover)
+            fit = covering if covering.success else fit
         if fit.success:
             pull, tilt = fit.x[0], fit.x[1]
         else:
@@ -792,6 +805,9 @@ column_openings[6] = with_fair_inner_edge(straight_c6_opening)
 
 
 # ---------------------------------------------------------------- the main well
+SHARP_CORNER_ROUND = 0.15  # EDGE_STEP (stage 07) can follow it
+
+
 def sharpen_corner(opening, unrounded, corner):
     """Make the corner of a step wall sharp again, but for a tiny round that the mesh can follow."""
     near = Point(corner).buffer(3 * CONCAVE_ROUND)
@@ -804,7 +820,7 @@ def sharpen_corner(opening, unrounded, corner):
     turn = np.abs(np.arctan2(cross, (before * after).sum(1)))
     kept = (turn > 1e-6) | (np.linalg.norm(points - corner, axis=1) > 3 * CONCAVE_ROUND)
     opening = orient(Polygon(points[kept]), 1.0)
-    r = 0.5 * setting('RES', 0.3)
+    r = SHARP_CORNER_ROUND
     closed = opening.buffer(r, join_style=1, quad_segs=32).buffer(-r, join_style=1, quad_segs=32)
     return orient(largest_polygon(unary_union([opening, closed.intersection(near)])), 1.0)
 
@@ -812,6 +828,8 @@ def sharpen_corner(opening, unrounded, corner):
 def build_main_opening(columns):
     """The opening of the well."""
     unrounded = unary_union(list(columns.values()))
+    if unrounded.geom_type != 'Polygon':
+        sys.exit('key_clearance is too small (%.2f): the key openings do not meet' % CAP_CLEARANCE)
     opening = orient(round_poly(round_shallow_bends(unrounded), CONVEX_ROUND, CONCAVE_ROUND), 1.0)
     for corner in step_wall_corners:
         opening = sharpen_corner(opening, unrounded, corner)
@@ -836,8 +854,26 @@ number_row_x0, number_row_x1 = back_cap_points[:, 0].min(), back_cap_points[:, 0
 past_c1_x = CAP_OUTLINES['c2r0'].bounds[0] + setting('RAMPX', 3.0)
 
 # ---------------------------------------------------------------- the thumbs
+# However far out U2 is, the case has the same shape beside B (c5r3), so the opening and U2's plate start at most this
+# far from B's plate.
+U2_FROM_B = 6.3
+
+
+def u2_beside_b():
+    """U2's frame, moved along its plate toward B if it is farther from B than that, and how far it was moved."""
+    back, front = key_to_world(KEY['c5r3'], np.array([[9.0, 9.0, 0.0], [9.0, -9.0, 0.0]]))[:, :2]
+    outward = np.array([back[1] - front[1], front[0] - back[0]]) / np.linalg.norm(back - front)
+    M = KEY['U2']['M'].copy()
+    corner = key_to_world(KEY['U2'], np.array([[-9.0, 9.0, 0.0]]))[0, :2]
+    moved = max((corner - back) @ outward - U2_FROM_B, 0) / (M[:2, 0] @ outward)
+    M[:3, 3] -= moved * M[:3, 0]
+    return dict(KEY['U2'], M=M), moved
+
+
+SLOPE_U2, U2_EXTENSION = u2_beside_b()
+near_outline = shapely.affinity.translate(CAP_OUTLINES['U2'], *(SLOPE_U2['M'] - KEY['U2']['M'])[:2, 3])
 thumb_hull = merge_straight_runs(
-    unary_union([CAP_OUTLINES[i] for i in CAP_OUTLINES if i in THUMB_IDS]).convex_hull
+    unary_union([CAP_OUTLINES[i] for i in CAP_OUTLINES if i in THUMB_IDS] + [near_outline]).convex_hull
 )
 thumb_hull_opening = orient(round_poly(thumb_hull, CONVEX_ROUND, CONCAVE_ROUND), 1.0)
 
@@ -859,13 +895,9 @@ join = unary_union(
         and q.distance(thumb_hull_opening) < 1e-6
     ]
 )
-joined_opening = unary_union([main_opening, thumb_hull_opening, join])
+joined_opening = add_touching([main_opening, thumb_hull_opening], join)
 thumb_opening = orient(largest_polygon(thumb_hull_opening.difference(main_opening)), 1.0)
 if joined_opening.geom_type != 'Polygon':
     sys.exit('merged opening is not one polygon')
-joined_opening = orient(
-    Polygon(
-        joined_opening.exterior, [h for h in joined_opening.interiors if Polygon(h).area > 1.0]
-    ),
-    1.0,
-)
+# without the island that can be left between them when the thumbs are further out
+joined_opening = orient(Polygon(joined_opening.exterior), 1.0)

@@ -16,8 +16,10 @@ Finished files go to a folder per stage in bin/ (or --out DIR). Logs and half-fi
 `check case` tests the last case that was built, and exits with 1 if a test fails. `build case` runs it too.
 """
 import argparse
+import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +52,8 @@ CASE = {
     'opening_edge_round': 'RL',
     'palm_length': 'PALM',
     'palm_apex_height': 'PALM_ZA',
+    'palm_apex_offset': 'PALM_DX',
+    'palm_inner_slope': 'PALM_IN',
     'palm_front_height': 'PALM_ZFT',
     'palm_front_pinky_height': 'PALM_ZLOW',
     'split_offset': 'SPL_OFF',
@@ -83,21 +87,81 @@ CASE = {
     'skin_map': 'SKINMAP',
     'flex_renders': 'FLEXRENDER',
 }
+# The least and the greatest value of each number in [case]. Only what can't make sense is refused here; within
+# these, the generator may still find that the parts don't fit together.
+RANGES = {
+    'key_clearance': (0, 2),
+    'keycap_height': (1, 60),
+    'rim_side': (0, 60),
+    'rim_front': (0, 60),
+    'rim_back': (0, 60),
+    'rim_thumb': (0, 60),
+    'side_lift': (0, 60),
+    'back_margin': (0, 100),
+    'pinky_margin': (0, 100),
+    'thumb_margin': (0, 13),  # more makes a second hump on the palm
+    'corner_radius': (0, 100),
+    'palm_corner_radius': (0, 100),
+    'top_edge_round': (0, 20),
+    'opening_edge_round': (0, 20),
+    'palm_length': (1, 250),
+    'palm_apex_height': (1, 150),
+    'palm_apex_offset': (-25, 10),  # less makes a trough beside the ridge; more has little effect
+    'palm_inner_slope': (3, 12),  # more makes a gutter: the palm must still meet the edge at the thumbs
+    'palm_front_height': (1, 150),
+    'palm_front_pinky_height': (1, 150),
+    'split_offset': (0, 100),
+    'split_chamfer': (0, 10),
+    'nut_width': (1, 20),
+    'top_skin': (0.2, 20),
+    'skin_min': (0.2, 20),
+    'board_clearance': (0, 20),
+    'wall_thickness': (0.2, 30),
+    'cover_thickness': (0.2, 20),
+    'cover_clearance': (0, 10),
+    'cover_ledge': (0, 30),
+    'insert_diameter': (1, 20),
+    'insert_length': (0.5, 40),
+    'insert_hole': (0.5, 20),
+    'insert_hole_depth': (0.5, 40),
+    'ear_diameter': (1, 40),
+    'screw_hole': (0.5, 20),
+    'screw_head_diameter': (0.5, 30),
+    'usb_port_height': (0, 100),
+    'usb_port_x': (-200, 200),
+    'switch_offset': (-200, 200),  # below 0: on the other side of the port
+    'switch_clearance': (0, 10),
+    'battery_slot': (0, 50),
+    'rail_clearance': (0, 10),
+    'usb_cable_bend_radius': (1, 100),
+    'display_wall_margin': (0, 100),
+    'surface_resolution': (0.1, 10),
+}
 SWITCHES = {'J2_ON', 'OLED', 'SKINMAP', 'FLEXRENDER'}  # true / false; all others are numbers
 TEXT_SWITCHES = {'SKINMAP', 'FLEXRENDER'}  # the generator wants these as text, '1' or '0'
 # [layout]: its name -> the environment variable of case/source/layout/shape.py, and its default
+THUMB_KEY_SIZES = (1, 1.25, 1.5)
 LAYOUT = {
-    'curl_c0_c1': ('CURL_C0C1', 10.0),
-    'curl_c4': ('CURL_C4', 5.0),
-    'curl_c5': ('CURL_C5', 10.0),
-    'roll_c4': ('ROLL_C4', 5.0),
-    'roll_c5': ('ROLL_C5', 10.0),
-    'c6_counter_roll': ('C6_COUNTER', 10.0),
+    # name: variable of the layout scripts, default, range
+    'curl_c0_c1': ('CURL_C0C1', 10.0, (5, 20)),
+    'curl_c2_c3': ('CURL_C2C3', 0.0, (0, 10)),
+    'curl_c4': ('CURL_C4', 5.0, (0, 5)),
+    'curl_c5': ('CURL_C5', 10.0, (0, 14)),
+    'roll_c4': ('ROLL_C4', 5.0, (0, 8)),
+    'roll_c5': ('ROLL_C5', 10.0, (4, 14)),
+    'c6_counter_roll': ('C6_COUNTER', 10.0, (8, 20)),
+    'pinky_stagger': ('PINKY_STAGGER', 0.0, (-2, 6)),
+    'thumb_key_size': ('THUMB_SIZE', 1.25, (1, 1.5)),
+    'thumb_spacing': ('THUMB_SPACING', 1.0, (1, 4)),
+    'thumb_curve': ('THUMB_CURVE', 5.0, (0, 8)),
+    'upper_thumb_tilt': ('UPPER_THUMB_TILT', 4.0, (0, 15)),
+    'upper_thumb_height': ('UPPER_THUMB_HEIGHT', 3.0, (0, 4)),
+    'thumb_distance': ('THUMB_DISTANCE', 0.0, (0, 10)),
 }
 KNOWN_SETTINGS = {
     'output': {'format', 'halves'},
     'case': set(CASE) | {'advanced'},
-    'layout': set(LAYOUT) | {'holder_generator'},
+    'layout': set(LAYOUT),
 }
 
 # file that the generator writes to out/case/: its name in bin/case/, without the extension
@@ -107,7 +171,11 @@ CASE_PARTS = {
     'left_cover_case.stl': 'cover_case_L',
     'left_cover_palm.stl': 'cover_palm_L',
 }
+MODELS = ('odyssey_assembled_L.glb', 'odyssey_exploded_L.glb')
 CASE_MOCKS = {'left_ctrl.stl': 'controller_L.stl', 'left_display.stl': 'display_L.stl'}  # in mocks/
+
+BUILD_SETTINGS = {'STEPDUMP', 'FLEXDUMP', 'PORTSDUMP'}  # the generator's settings that the build itself sets
+LAYOUT_USED = os.path.join(REPO, 'case', 'generator', 'data', 'layout.json')  # the [layout] of the files beside it
 
 PY_MODULES = [
     'numpy',
@@ -136,18 +204,26 @@ def say_written(path):
 
 
 # ---------------------------------------------------------------- settings
-def is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def is_number(value, least=-1e9, greatest=1e9):
+    """Is it a number in this range? nan never is."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and least <= value <= greatest
+
+
+def number_in_range(name, value, limits):
+    if not is_number(value, *limits):
+        shown = str(value) if not isinstance(value, int) or is_number(value) else 'a huge number'
+        raise BuildError('%s is %s, but must be a number from %g to %g' % (name, shown, *limits))
+    return float(value)
 
 
 def load_config(path):
     """Read and check the settings file."""
     try:
-        with open(path, 'rb') as f:
-            cfg = tomllib.load(f)
-    except FileNotFoundError:
-        raise BuildError('config file not found: %s' % path)
-    except tomllib.TOMLDecodeError as e:
+        with open(path, encoding='utf-8-sig') as f:  # -sig: Windows editors may put a mark at the start
+            cfg = tomllib.loads(f.read())
+    except OSError as e:
+        raise BuildError('cannot read the config file %s: %s' % (path, e.strerror))
+    except ValueError as e:  # not TOML, or not UTF-8
         raise BuildError('%s: %s' % (path, e))
     for section, values in cfg.items():
         if section not in KNOWN_SETTINGS:
@@ -178,10 +254,85 @@ def output_halves(cfg):
     return cfg.get('output', {}).get('halves', list(HALVES))
 
 
+def advanced_settings(section):
+    """Check [case.advanced]: each name must be one that a stage of the generator reads."""
+    source = ''
+    for path in glob.glob(os.path.join(REPO, 'case', 'generator', 'stages', '*.py')):
+        with open(path, encoding='utf-8') as f:
+            source += f.read()
+    numbers = set(re.findall(r"\bsetting\(\s*'(\w+)'", source))
+    texts = set(re.findall(r"\bSETTINGS\.get\(\s*'(\w+)'", source))
+    public = {setting: name for name, setting in CASE.items()}
+    for name, value in section.items():
+        if name in CASE or name in public:
+            raise BuildError('case.advanced.%s: set %s in [case] instead' % (name, public.get(name, name)))
+        elif name in BUILD_SETTINGS:
+            raise BuildError('case.advanced.%s: the build sets this itself' % name)
+        elif name in numbers:
+            if not is_number(value):
+                raise BuildError('case.advanced.%s must be a number' % name)
+        elif name in texts:
+            if not isinstance(value, str):
+                raise BuildError('case.advanced.%s must be text' % name)
+        else:
+            raise BuildError('case.advanced.%s: no file in case/generator/stages/ has this setting' % name)
+    return dict(section)
+
+
+# The defaults of the [case] options that check_hardware compares. odyssey.toml and the generator have them too.
+HARDWARE = {
+    'split_chamfer': 0.8,
+    'nut_width': 5.7,
+    'cover_thickness': 3.0,
+    'cover_clearance': 0.2,
+    'cover_ledge': 2.5,
+    'insert_diameter': 4.6,
+    'insert_length': 5.7,
+    'ear_diameter': 11.0,
+    'screw_hole': 3.4,
+    'screw_head_diameter': 6.9,
+    'switch_clearance': 0.35,
+    'battery_slot': 6.0,
+    'rail_clearance': 0.35,
+    'switch_offset': 31.9,
+    'usb_cable_bend_radius': 10.0,
+}
+
+
+def check_hardware(section):
+    """Refuse sizes of screws, inserts, covers and other hardware that can't work, or don't fit each other."""
+    v = {**HARDWARE, **{name: value for name, value in section.items() if name != 'advanced'}}
+    v.setdefault('insert_hole', v['insert_diameter'] - 0.15)
+    v.setdefault('insert_hole_depth', v['insert_length'] + 1.0)
+    v['switch_offset'] = abs(v['switch_offset'])  # below 0: on the other side of the port
+    countersink = (v['screw_head_diameter'] - v['screw_hole']) / 2
+    # option, its least value, its greatest value (None: any), and the reason
+    for name, least, most, why in (
+        ('cover_clearance', 0.05, None, 'or the cover does not go into its recess'),
+        ('cover_ledge', v['cover_clearance'] + 0.5, None, 'cover_clearance + 0.5, or the cover falls through'),
+        ('cover_thickness', countersink + 0.2, None, 'or the screw heads (screw_head_diameter, screw_hole) go through it'),
+        ('insert_diameter', 3.0, None, 'M3 inserts are wider than that'),
+        ('insert_length', 1.0, None, 'or the insert holds nothing'),
+        ('insert_hole', 3.0, v['insert_diameter'] - 0.05, 'or the insert (insert_diameter) does not hold in it'),
+        ('insert_hole_depth', v['insert_length'], None, 'insert_length, or the insert stands out'),
+        ('ear_diameter', v['insert_hole'] + 2.0, None, 'insert_hole + 2, or the post around the insert breaks'),
+        ('screw_hole', 3.05, None, 'or no M3 screw goes through'),
+        ('screw_head_diameter', v['screw_hole'] + 0.5, None, 'screw_hole + 0.5, or the screw head falls through'),
+        ('nut_width', 5.5, 6.2, 'or an M3 nut does not go in, or turns in it'),
+        ('rail_clearance', 0.1, None, 'or the controller board does not slide in'),
+        ('switch_offset', 28.4, None, 'or the switch and the USB port overlap'),
+        ('switch_clearance', 0.0, 1.65, 'or the slot is as high as the switch, and does not hold it'),
+    ):
+        if v[name] < least - 1e-9:
+            raise BuildError('case.%s is %g, but must be at least %g: %s' % (name, v[name], least, why))
+        elif most is not None and v[name] > most + 1e-9:
+            raise BuildError('case.%s is %g, but must be at most %g: %s' % (name, v[name], most, why))
+
+
 def case_settings(cfg):
     """The [case] section as {generator setting: value}. The generator has defaults for the rest."""
     section = dict(cfg.get('case', {}))
-    settings = dict(section.pop('advanced', {}))
+    settings = advanced_settings(section.pop('advanced', {}))
     for name, value in section.items():
         setting = CASE[name]
         if setting in SWITCHES:
@@ -192,26 +343,29 @@ def case_settings(cfg):
             else:
                 settings[setting] = float(value)
         else:
-            if not is_number(value):
-                raise BuildError('case.%s must be a number' % name)
-            settings[setting] = float(value)
+            settings[setting] = number_in_range('case.' + name, value, RANGES[name])
+    check_hardware(section)
     return settings
 
 
 def layout_env(cfg):
-    """From the [layout] section: the environment variables for the layout scripts, whether any value
-    isn't the default, and the folder of the holder generator ('' if not set).
-    """
+    """From the [layout] section: the environment variables for the layout scripts."""
     section = cfg.get('layout', {})
     env = {}
-    changed = False
-    for name, (variable, default) in LAYOUT.items():
-        value = section.get(name, default)
-        if not is_number(value):
-            raise BuildError('layout.%s must be a number' % name)
-        env[variable] = repr(float(value))
-        changed |= float(value) != default
-    return env, changed, section.get('holder_generator', '')
+    for name, (variable, default, limits) in LAYOUT.items():
+        value = number_in_range('layout.' + name, section.get(name, default), limits)
+        env[variable] = repr(value)
+    size = float(env['THUMB_SIZE'])
+    if size not in THUMB_KEY_SIZES:
+        raise BuildError('layout.thumb_key_size is %g, but must be 1, 1.25 or 1.5' % size)
+    return env
+
+
+def layout_applied(cfg):
+    """Were the files that the build reads made with this [layout]?"""
+    with open(LAYOUT_USED) as f:
+        used = json.load(f)
+    return used == layout_env(cfg)
 
 
 # ---------------------------------------------------------------- running
@@ -354,7 +508,7 @@ def without_flakes(tri):
 
     corners = tri.astype(np.float64)
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    origin = np.zeros((piece.max() + 1, 3))  # a corner of each piece: less rounding error than (0, 0, 0)
+    origin = np.zeros((len(faces), 3))  # a corner of each piece: less rounding error than (0, 0, 0)
     origin[piece] = corners[:, 0]
     volume = np.bincount(piece, np.einsum('ij,ij->i', corners[:, 0] - origin[piece], normals) / 6)
     return tri[np.abs(volume)[piece] > FLAKE_VOLUME]
@@ -445,13 +599,8 @@ def write_part(stl, tri, half, path, name, fmt):
         import numpy as np
         import trimesh
 
-        if half == 'L':
-            mesh = trimesh.load(stl, process=False)
-        else:
-            corners = half_tri.reshape(-1, 3)
-            faces = np.arange(len(corners)).reshape(-1, 3)
-            mesh = trimesh.Trimesh(corners, faces, process=False)
-        mesh.export(path)
+        vertices, faces = np.unique(half_tri.reshape(-1, 3), axis=0, return_inverse=True)
+        trimesh.Trimesh(vertices, faces.reshape(-1, 3), process=False).export(path)
 
 
 # ---------------------------------------------------------------- case checks
@@ -575,8 +724,10 @@ class Builder:
         target = make_folder(self.out, 'case')
         self.export_parts(work, target)
         self.export_mocks(work, make_folder(target, 'mocks'))
-        say('  logo plates')
-        run([self.py, 'case/scripts/display_plate.py', target], log, 300, self.env)
+        self.export_plates(work, target, log)
+        if 'L' not in output_halves(self.cfg):  # stage_models doesn't replace them then
+            for name in MODELS:
+                remove_if_there(os.path.join(target, name))
 
     def generate_case(self, work, log):
         flex = make_folder(work, 'flex')
@@ -603,6 +754,8 @@ class Builder:
         for source, base in CASE_PARTS.items():
             stl = os.path.join(work, source)
             tri = without_flakes(stl_triangles(stl))
+            if not len(tri):
+                raise BuildError('the part %s is empty' % base)
             write_stl(tri, stl)
             for half in HALVES:
                 name = half_name(base, half)
@@ -630,6 +783,18 @@ class Builder:
                 else:
                     remove_if_there(path)
 
+    def export_plates(self, work, target, log):
+        """Write the logo plates of the chosen halves, if there is a window for them."""
+        halves = output_halves(self.cfg) if self.cfg.get('case', {}).get('display_window', True) else []
+        if halves:
+            say('  logo plates')
+            settings = os.path.join(work, 'settings.json')
+            run([self.py, 'case/scripts/display_plate.py', target, settings], log, 300, self.env)
+        for half in HALVES:
+            if half not in halves:
+                for fmt in ('stl', '3mf'):
+                    remove_if_there(os.path.join(target, 'display_plate_%s.%s' % (half, fmt)))
+
     # ------------------------------------------------ pcb
     def stage_pcb(self):
         log = make_empty(os.path.join(make_folder(WORK, 'pcb'), 'pcb.log'))
@@ -648,7 +813,8 @@ class Builder:
             run(['sh', script], log, timeout, env)
         if no_route:
             say('  no files to order: the boards in pcb/ now have no copper tracks')
-            say('  to get the finished boards back: git restore "pcb/*.kicad_pcb" "pcb/*.glb" bin/pcb')
+            say('  if you moved keys, do not order the files in %s: they are for the old places' % os.path.relpath(target))
+            say('  to get the finished boards of the standard layout back: git restore "pcb/*.kicad_pcb" "pcb/*.glb" bin/pcb')
         else:
             say('  fab files -> %s' % os.path.relpath(target))
             env = dict(self.env, OUT=target, WORK=os.path.join(WORK, 'gerbers'))
@@ -669,7 +835,7 @@ class Builder:
             self.place_components(work, log)
             say('  3D models (Blender; log %s)' % os.path.relpath(log))
             self.blender('glb', work, case, log)
-            for name in ('odyssey_assembled_L.glb', 'odyssey_exploded_L.glb'):
+            for name in MODELS:
                 path = os.path.join(case, name)
                 shutil.copy(os.path.join(work, name), path)
                 say_written(path)
@@ -796,6 +962,10 @@ def build_stages(args):
     builder = Builder(args, cfg)
     builder.preflight(stages)
     os.makedirs(builder.out, exist_ok=True)
+    if not os.access(builder.out, os.W_OK):
+        raise BuildError('cannot write to the folder %s' % builder.out)
+    if {'case', 'pcb'} & set(stages) and not layout_applied(cfg):
+        say('WARNING: this [layout] is not applied yet, so the keys stay where they are. See [layout] in odyssey.toml.')
     start = time.time()
     for n, stage in enumerate(stages, 1):
         stage_start = time.time()
@@ -813,6 +983,8 @@ def main(argv=None):
             'odyssey: error: %s is not an Odyssey checkout (install with pip install -e . from the clone)'
             % REPO
         )
+    if args.cmd == 'build' and not args.out:
+        sys.exit('odyssey: error: --out needs a folder')
     if args.cmd == 'build':  # relative to where the user is
         args.config, args.out = os.path.abspath(args.config), os.path.abspath(args.out)
     os.chdir(REPO)
@@ -821,7 +993,7 @@ def main(argv=None):
             sys.exit(1 if check_case(sys.executable, PYTHON_ENV) else 0)
         else:
             build_stages(args)
-    except BuildError as e:
+    except (BuildError, OSError) as e:  # OSError: a file or folder that can't be read or written
         sys.exit('odyssey: error: %s' % e)
     except KeyboardInterrupt:
         sys.exit('odyssey: interrupted')

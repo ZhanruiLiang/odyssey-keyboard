@@ -91,6 +91,7 @@ NO_ENTRY = -1
 # negotiation: see the top of this file
 FIRST_PRESSURE = 0.5
 PRESSURE_GROWTH = float(os.environ.get('PF_GROW', '1.35'))  # per pass
+MAX_PRESSURE = 100.0  # with more, the history no longer matters, and the nets go round in circles
 TRACK_HISTORY = 2.0  # added to a cell in conflict, per pass: the price of a track there
 VIA_HISTORY = 0.5  # and of a via
 DEADLINE = float(os.environ.get('PF_DEADLINE', '1400'))  # s; route.sh stops the router at 1800
@@ -489,7 +490,7 @@ class Router:
             done = not conflicts and not unroutable
             if done:
                 break
-            pressure *= PRESSURE_GROWTH
+            pressure = min(pressure * PRESSURE_GROWTH, MAX_PRESSURE)
             # every net again, as those without a conflict must be free to move out of the way too;
             # those with one go first, shuffled
             conflicted = [net for net in nets if net in conflicts]

@@ -8,13 +8,11 @@ holds its board.
 Coordinates on the module: s along it, to the back; w across it; n up, out of the shelf. The origin
 is the middle of the glass's top.
 
-Takes:    the shelf; the top on the fine grid (07); the interior's top (13); body.
+Takes:    the shelf; the top on the fine grid, and the window's place and size (07); the interior's top
+          (13); body.
 Provides: body                               with the window and the pocket cut
-          HAS_DISPLAY                        whether there is a display
           display_centre, display_along, display_across, display_normal
                                              the module's centre and its s, w and n directions
-          WINDOW_HALF_L, WINDOW_HALF_W       half the window's length and width
-          WINDOW_CHAMFER                     its chamfer
           display_module, display_wire_room  the module as a solid; the room for its wires
 """
 
@@ -28,31 +26,12 @@ GLASS_WIDTH = 11.56
 GLASS_HEIGHT = 1.4  # above the PCB
 GLASS_START = 5.5  # from the pin end
 PIN_ROW = 1.5  # the pins are this far from the module's end
-HAS_DISPLAY = setting('OLED', 1.0) > 0.5
-GLASS_CLEARANCE = setting('OLED_WC', 0.2)  # clearance around the glass
 DISPLAY_PCB_CLEARANCE = setting('OLED_PC', 0.3)  # clearance around the PCB
-WINDOW_CHAMFER = setting('OLED_CH', 0.4)  # 45 degree chamfer on the window's top edge
-WINDOW_TO_EDGE = setting('OLED_WM', 10.1)  # from the window to where the wall's top edge starts to round
-WINDOW_HALF_L = GLASS_LENGTH / 2 + GLASS_CLEARANCE
-WINDOW_HALF_W = GLASS_WIDTH / 2 + GLASS_CLEARANCE
 
 
 # ---------------------------------------------------------------- placing the module
-def flat_shelf_range(column):
-    """From where to where, in y, the top is exactly the shelf's plane, in a column of the fine
-    grid.
-    """
-    plane = SHELF_PLANE[0] + SHELF_PLANE[1] * fine_x[column] + SHELF_PLANE[2] * fine_y
-    is_flat = in_outline_fine[:, column] & (np.abs(top_z[:, column] - plane) < 0.02)
-    flat_y = fine_y[is_flat & (fine_y > 0) & (fine_y < shelf_level_y + SHELF_LEVEL_ROUND)]
-    return float(flat_y.min()) - FINE_STEP / 2, float(flat_y.max()) + FINE_STEP / 2
-
-
-wall_x = inner_wall_x()
-centre_x = wall_x - OUTER_ROUND - WINDOW_TO_EDGE - WINDOW_HALF_W
+centre_x, centre_y = window_centre
 centre_column = int(np.argmin(np.abs(fine_x - centre_x)))
-flat_front, flat_back = flat_shelf_range(centre_column)
-centre_y = 0.5 * (flat_front + flat_back)
 
 display_centre = np.array([centre_x, centre_y, float(shelf(centre_x, centre_y))])
 display_normal = unit([-SHELF_PLANE[1], -SHELF_PLANE[2], 1.0])
@@ -114,17 +93,14 @@ if HAS_DISPLAY:
     body = body - (window + pocket)
 print(
     'OLED: inner wall x %.2f, round start %.2f; window wall-side edge margin %.1f from the round (%.2f'
-    ' from the outline); centre x %.2f; shelf flat length at x %.2f: y %.2f..%.2f -> centre y %.2f;'
+    ' from the outline); centre x %.2f, y %.2f;'
     ' centre z %.2f; normal (%.4f %.4f %.4f), along (%.4f %.4f %.4f); removed %.1f mm3'
     % (
-        wall_x,
-        wall_x - OUTER_ROUND,
+        window_wall_x,
+        window_wall_x - OUTER_ROUND,
         WINDOW_TO_EDGE,
-        wall_x - (centre_x + WINDOW_HALF_W),
+        window_wall_x - (centre_x + WINDOW_HALF_W),
         centre_x,
-        fine_x[centre_column],
-        flat_front,
-        flat_back,
         centre_y,
         display_centre[2],
         *display_normal,

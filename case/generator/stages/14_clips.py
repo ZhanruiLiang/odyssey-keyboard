@@ -40,9 +40,17 @@ HOOK_FLARE_Z = setting('HOOK_FLARE_Z', 5.0)  # above this height, the post gets 
 HOOK_FLARE = setting('HOOK_FLARE', 3.2)  # by this much
 HOOK_ROOT_Z = setting('HOOK_ROOT', -0.55)  # top of the ledge at the post, from the board's middle
 HOOK_TIP_Z = setting('HOOK_TIP', -1.1)  # and at its tip, lower so that the board slides up it
+MAX_TUCK_OVERLAP = 0.5  # mm3 that may be in the way of the thumb board: thin enough to bend past
 SQUEEZE = HOOK_REACH + 0.2  # how far the rows of keys are squeezed together
-# the upper row's way in, as (how far below its place, how far squeezed)
-TUCK_PATH = [(6, 1), (3, 1), (1.5, 1), (0.75, 1), (0.75, 0.7), (0.75, 0.4), (0.3, 0.2), (0, 0)]
+# a clip or hook that overlaps the case by less than this (mm3) goes on up into the top
+MIN_EMBED = setting('MIN_EMBED', 20.0)
+TO_THE_TOP = 60.0  # more than any post needs
+# The upper row's way in, as (how far its back edge is below its place, how far squeezed). At the first, the back
+# edge is below the hooks.
+TUCK_PATH = [(drop, 1) for drop in (4.5, 3.75, 3, 2.25, 1.5, 0.75)]
+TUCK_PATH += [(0.75, 0.85), (0.75, 0.7), (0.75, 0.4), (0.6, 0.35), (0.45, 0.3), (0.3, 0.2), (0.15, 0.1), (0, 0)]
+TUCK_HOOK_DROP = 0.75  # the back edge is this far below its place when it goes back over the hooks
+TUCK_FRONT_DROPS = np.arange(0, 3.01, 0.25)  # its front edge may be this far below its place until then
 
 
 # ---------------------------------------------------------------- clips
@@ -56,14 +64,14 @@ def underside_slope(lip):
     return -o / n
 
 
-def uncut_clip(lip):
+def uncut_clip(lip, more_height):
     """A lip's clip, before it is fitted to the case: the solid, a point in its tip, its thickness
-    there.
+    there. Its post is taller than usual by more_height.
     """
     slope = underside_slope(lip)
     tip, post = lip.edge - TAB_REACH, lip.edge + TAB_GAP
     post_back = post + TAB_POST_T
-    ledge, top = lip.clip_top, lip.clip_top + TAB_POST_HEIGHT
+    ledge, top = lip.clip_top, lip.clip_top + TAB_POST_HEIGHT + more_height
     tip_thickness = max(TAB_TIP_T, TAB_POST_END_T + slope * (post - tip))
     tip_bottom = ledge - tip_thickness
     back_bottom = tip_bottom + slope * (post_back - tip)
@@ -123,17 +131,41 @@ no_clips = (
     + prism(controller_room.buffer(1.0, join_style=2), controller_box_z0, controller_room_top)
 )
 
+
+def embedded_volume(solid):
+    return (solid ^ body).volume()
+
+
+# The longer posts end inside the skin, just short of the visible top.
+into_skin = height_field_solid(np.maximum(interior_top_clamped, visible_top - SKIN_MIN / 2), 0.0)
+
+
+def fit(uncut, pick):
+    """A clip or hook fitted to the case, with a longer post where it would hang loose.
+
+    uncut(more_height) makes it; pick(solid) finds the piece to keep.
+    """
+    usual = uncut(0.0) ^ shell
+    piece = pick(usual - no_clips)
+    if piece is not None and embedded_volume(piece) < MIN_EMBED:
+        piece = pick(usual + (uncut(TO_THE_TOP) ^ into_skin) - no_clips)
+    return piece
+
+
+def piece_with(point, solid):
+    """The piece of a solid that contains a point, if any."""
+    pieces = [q for q in solid.decompose() if q.volume() > 0.05]
+    return next((q for q in pieces if contains_point(q, point)), None)
+
+
 clips, clip_reports = [], []
 for lip in left_lips:
     if lip.name in clip_lip_names:
-        uncut, inside_tip, tip_thickness = uncut_clip(lip)
-        pieces = [q for q in ((uncut ^ shell) - no_clips).decompose() if q.volume() > 0.05]
-        with_tip = [q for q in pieces if contains_point(q, inside_tip)]
-        if with_tip:
-            clip = with_tip[0]
+        _, inside_tip, tip_thickness = uncut_clip(lip, 0.0)
+        clip = fit(lambda height: uncut_clip(lip, height)[0], lambda q: piece_with(inside_tip, q))
+        if clip is not None:
             clips.append(clip)
-            embedded = (clip ^ body).volume()
-            report = dict(vol=clip.volume(), embed=embedded, c=lip.centre, t=tip_thickness)
+            report = dict(vol=clip.volume(), embed=embedded_volume(clip), c=lip.centre, t=tip_thickness)
         else:
             report = None
             print('  clip %-9s: NO TAB (ledge blocked)' % lip.name)
@@ -153,10 +185,11 @@ def back_edge():
     return max(x.min() for x in ends), min(x.max() for x in ends), y
 
 
-def uncut_hook(x0, x1, edge):
-    """A hook from x0 to x1, before it is fitted to the case."""
+def uncut_hook(x0, x1, edge, more_height):
+    """A hook from x0 to x1, before it is fitted to the case. It is taller than usual by more_height."""
     tip, post = edge - HOOK_REACH, edge + TAB_GAP
     back, bottom = post + HOOK_T, HOOK_TIP_Z - HOOK_T
+    height = HOOK_HEIGHT + more_height
     flare_end = HOOK_FLARE_Z + HOOK_FLARE
     profile = Polygon(
         [
@@ -166,8 +199,8 @@ def uncut_hook(x0, x1, edge):
             (back, bottom),
             (back, HOOK_FLARE_Z),
             (back + HOOK_FLARE, flare_end),
-            (back + HOOK_FLARE, HOOK_HEIGHT),
-            (post, HOOK_HEIGHT),
+            (back + HOOK_FLARE, height),
+            (post, height),
             (post, HOOK_ROOT_Z),
             ((tip + edge) / 2, HOOK_TIP_Z),
         ]
@@ -181,13 +214,12 @@ def uncut_hook(x0, x1, edge):
 def thumb_hooks():
     start, end, edge = back_edge()
     for name, x0 in (('hook in', start), ('hook out', end - HOOK_WIDTH)):
-        hook = largest_piece((uncut_hook(x0, x0 + HOOK_WIDTH, edge) ^ shell) - no_clips)
-        embedded = (hook ^ body).volume()
-        if embedded < 1.0:
+        hook = fit(lambda height: uncut_hook(x0, x0 + HOOK_WIDTH, edge, height), largest_piece)
+        if embedded_volume(hook) < 1.0:
             sys.exit('%s does not reach the top of the case' % name)
         centre = BOARD_KEYS['U2']['T'] @ [x0 + HOOK_WIDTH / 2, edge, 0, 1]
         clips.append(hook)
-        report = dict(vol=hook.volume(), embed=embedded, c=centre[:3], t=TAB_TIP_T)
+        report = dict(vol=hook.volume(), embed=embedded_volume(hook), c=centre[:3], t=TAB_TIP_T)
         clip_reports.append((name, report))
 
 
@@ -201,46 +233,83 @@ body = body + all_clips
 print('clips: %d, +%.1f mm3; body %.0f mm3' % (len(clips), all_clips.volume(), body.volume()))
 
 
+def stiff_piece(kid):
+    """The part of a thumb board that moves with a key, in the key's local coordinates. Unlike flat_pieces, it
+    doesn't include the arm, which bends, or the ends of other keys' lips.
+    """
+    polygons = []
+    for layout in [thumb_layout] + ([right_thumb_layout] if BOARD_UNION else []):
+        pose = layout['keys'][kid]['pose']
+        for owner, owned in layout['owner']:
+            if owner == kid:
+                polygons += [Polygon(flat_to_local(pose, outer)) for outer, *_ in owned]
+    return unary_union([polygon.buffer(0) for polygon in polygons])
+
+
 def bare_row(kids):
     """The pieces of board under a row of thumb keys, and the parts on them, without clearance."""
     solids = []
     for kid in kids:
-        solids.append(board_slab(kid, piece_to_local(kid, flat_pieces[kid]), -BOARD_HALF, BOARD_HALF))
+        solids.append(board_slab(kid, stiff_piece(kid), -BOARD_HALF, BOARD_HALF))
         island = Polygon(BOARD_KEYS[kid]['island'])
         solids.append(board_slab(kid, island.buffer(-0.5), -BOARD_HALF - PARTS_DEPTH, 0))
     return m3.Manifold.batch_boolean(solids, m3.OpType.Add)
 
 
-def report_tuck():
-    """Report what is in the way when the upper row of the thumb board goes in."""
-    upper, lower = bare_row(('U2', 'U3')), bare_row(('N', 'T2', 'T3'))
-    back, up = BOARD_KEYS['U2']['T'][:3, 1], BOARD_KEYS['U2']['T'][:3, 2]
-    worst_case, worst_row = 0.0, 0.0
+def tilted_in(front, back, front_drop, back_drop, squeezed):
+    """How the upper row moves from its place if its front and back edges (y in U2's axes) go down by these drops,
+    and the row goes forward.
+    """
+    angle = np.arctan2(back_drop - front_drop, back - front)
+    turn = trimesh.transformations.rotation_matrix(-angle, [1, 0, 0], [0, front, 0])
+    shift = trimesh.transformations.translation_matrix([0, -squeezed, -front_drop])
+    frame = BOARD_KEYS['U2']['T']
+    return frame @ shift @ turn @ np.linalg.inv(frame)
+
+
+def tuck(front_drop, upper, lower, nearby_case):
+    """How much of the upper row is in the way on its way in, at most: volume in the case, and in the lower row."""
+    front, (_, _, back) = Polygon(BOARD_KEYS['U2']['island']).bounds[1], back_edge()
+    at_rest = (upper ^ lower).volume()
+    in_case, in_row = 0.0, 0.0
     for drop, squeezed in TUCK_PATH:
-        moved = upper.translate(list(-drop * up - SQUEEZE * squeezed * back))
-        in_case = moved ^ body
-        worst_case = max(worst_case, in_case.volume())
-        worst_row = max(worst_row, (moved ^ lower).volume() - (upper ^ lower).volume())
-        if in_case.volume() > 0.01:
-            print(
-                '  tuck: %.2f below, squeezed %.2f: %.3f mm3 in the case, at %s'
-                % (
-                    drop,
-                    SQUEEZE * squeezed,
-                    in_case.volume(),
-                    np.round(np.reshape(in_case.bounding_box(), (2, 3)).mean(0), 1),
-                )
-            )
+        front_now = front_drop * min(1.0, drop / TUCK_HOOK_DROP)
+        move = tilted_in(front, back, front_now, drop, SQUEEZE * squeezed)
+        moved = upper.transform(move[:3, :4])
+        in_case = max(in_case, (moved ^ nearby_case).volume())
+        in_row = max(in_row, (moved ^ lower).volume() - at_rest)
+    return in_case, in_row
+
+
+def check_tuck():
+    """Stop if too much is in the way when the upper row of the thumb board goes in.
+
+    The lower row is already in its place. The upper row goes in tilted, and turns up past the hooks. How far down
+    its front edge must be, so that it hits neither the case nor the lower row, depends on where the keys are.
+    """
+    upper, lower = bare_row(('U2', 'U3')), bare_row(('N', 'T2', 'T3'))
+    x0, y0, z0, x1, y1, z1 = upper.bounding_box()
+    around = m3.Manifold.cube([x1 - x0 + 20, y1 - y0 + 20, z1 - z0 + 20])
+    nearby_case = body ^ around.translate([x0 - 10, y0 - 10, z0 - 10])
+    ways = [(*tuck(drop, upper, lower, nearby_case), drop) for drop in TUCK_FRONT_DROPS]
+    worst_case, worst_row, front_drop = min(ways, key=lambda way: max(way[:2]))
+    print('thumb tuck: the front edge is %.2f mm below its place' % front_drop)
     print(
         'thumb tuck: rows squeezed by %.2f mm: at most %.3f mm3 in the case, %.3f mm3 more in the lower'
         ' row' % (SQUEEZE, worst_case, worst_row)
     )
+    if max(worst_case, worst_row) > MAX_TUCK_OVERLAP:
+        sys.exit(
+            'the thumb board does not go into the case (%.1f mm3 in the way of it, %.1f mm3 of its rows in each'
+            ' other): set the thumb options in [layout] closer to the defaults' % (worst_case, worst_row)
+        )
 
 
-report_tuck()
+check_tuck()
 
 # ---------------------------------------------------------------- insert holes
 insert_hole_top = COVER_T + INSERT_HOLE_DEPTH
+ABOVE_INSERT_HOLE = 1.0  # material left over a hole, at least
 
 
 def cone(centre, z0, height, radius0, radius1):
@@ -250,6 +319,13 @@ def cone(centre, z0, height, radius0, radius1):
 def insert_hole(centre):
     """The hole for a heat-set insert, with its widened entry."""
     radius = INSERT_HOLE / 2
+    rim = np.asarray(Point(centre).buffer(radius).exterior.coords)
+    deepest = float(top_spline.ev(rim[:, 1], rim[:, 0]).min()) - ABOVE_INSERT_HOLE - COVER_T
+    if INSERT_HOLE_DEPTH > deepest:
+        sys.exit(
+            'case.insert_hole_depth (or insert_length + 1) is %g, but must be at most %.1f: the top of the'
+            ' case is too low above the insert at (%.0f, %.0f)' % (INSERT_HOLE_DEPTH, deepest, *centre[:2])
+        )
     return [
         vertical_cylinder(centre, INSERT_HOLE, -1.0, insert_hole_top),
         cone(centre, COVER_T - 1.0, INSERT_CHAMFER + 1.0, radius + INSERT_CHAMFER + 1.0, radius),

@@ -18,6 +18,7 @@ SWITCH_RECESS = setting('SW_INSET', 1.0)  # depth of the recess
 SW_INSET_CL = setting('SW_INSET_CL', 0.3)  # clearance around the switch's frame
 LEVER_WIDTH, LEVER_HEIGHT, LEVER_TRAVEL = 5.4, 3.8, 3.2
 FRAME_HALF_W, FRAME_HALF_H = 11.6, 3.75  # the switch's frame with its ears
+check_wall('switch_offset', usb_x - switch_x, switch_x, 12, lambda value: usb_x - value)
 switch_frame, switch_chord, switch_normal, switch_wall_high, switch_wall_low = chord_frame(
     switch_x - 12, switch_x + 12, switch_x, switch_z
 )

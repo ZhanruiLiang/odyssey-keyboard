@@ -22,10 +22,11 @@ COUNTERSINK_D = setting('CS_D', 6.9)  # 90 degree countersink for an ISO 10642 s
 # ---- shell
 TOP_T = setting('SKIN', 3.0)  # thickness of the top
 OUTER_WALL_T = setting('WALLT', 3.0)  # thickness of the outer wall
-WELL_WALL = setting('HWALL', 2.5)  # material kept around the openings
 HOLDER_WALL = setting('HKW', 1.5)  # material kept around a key's plate
 COLLAR_WIDTH = setting('COLLAR_W', 2.5)  # a collar around each keycap: its width, and its depth under the plate
 COLLAR_DEPTH = setting('COLLAR_D', 3.0)
+# the bottom opening is this far from the outline: inside both the ledge and the wall above it
+BOTTOM_INSET = max(COVER_INSET + LEDGE_WIDTH, OUTER_WALL_T)
 
 # ---- heat-set inserts: M3 x 5.7 x 4.6, a standard size
 INSERT_D = setting('INS_OD', 4.6)
@@ -42,8 +43,8 @@ EAR_ABOVE_HOLE = setting('EAR_TOP', 0.5)  # the ear is this much taller than the
 EAR_FILLET = setting('EAR_FIL', 3.0)  # fillet where the ear meets the wall
 EAR_CHAMFER = setting('EAR_CH', 0.5)  # chamfer on the rim's edge
 EAR_HEIGHT = INSERT_HOLE_DEPTH + EAR_ABOVE_HOLE
-# Distance from the outline to the middle of an ear. It leaves CS_RIM of material between a screw's
-# countersink and the cover's edge.
-EAR_INSET = setting('PIN', COVER_INSET + COVER_CLEARANCE + COUNTERSINK_D / 2 + setting('CS_RIM', 1.0))
+COUNTERSINK_RIM = setting('CS_RIM', 1.0)  # material between a screw's countersink and the cover's edge
+# Distance from the outline to the middle of an ear.
+EAR_INSET = setting('PIN', COVER_INSET + COVER_CLEARANCE + COUNTERSINK_D / 2 + COUNTERSINK_RIM)
 
 interior_start_time = time.time()

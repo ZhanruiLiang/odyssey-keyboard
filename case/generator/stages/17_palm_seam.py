@@ -8,7 +8,6 @@ Provides: case, palm                          the two parts
           case_seam_ears, palm_seam_ears      the ears beside the seam
 """
 
-SIDE_CLEARANCE = setting('SIDE_CLR', 1.0)
 uncut_body = body
 seam_middle = 0.5 * (seam_u0 + seam_u1)
 
@@ -149,25 +148,14 @@ for u in BOLTS:
 
 # ---------------------------------------------------------------- ears beside the seam
 # Each part gets two, near the ends of the seam. They are as close to the cut as they can be without
-# touching the keys, rails, boards, cables, bolts or other ears.
+# touching the keys, rails, boards, cables, bolts or other ears. An ear keeps POST_D of its width, and
+# what is in the way cuts off the rest.
 case_corner_ears = [(name, c) for name, c in corner_ears if seam_s_of(c) > 0]
 palm_corner_ears = [(name, c) for name, c in corner_ears if seam_s_of(c) < 0]
-key_footprints = unary_union(plate_footprints)
-# The rails get some more distance, because an ear is wider than the post tested here.
-OBSTACLES = {
-    'key footprints': key_footprints.buffer(HOLDER_WALL, join_style=1),
-    'controller rails': rails_plan.buffer(EAR_D / 2 - POST_D / 2 - SIDE_CLEARANCE + 0.5),
-    'PCB plan': flex_plan,
-    'FFC': unary_union([plan for _, plan, _ in cable_channels]),
-}
-
-
-def post_with_room(point):
-    return Point(point).buffer(POST_D / 2 + SIDE_CLEARANCE)
 
 
 def is_clear(point, u, other_ears):
-    post = post_with_room(point)
+    post = post_plan(point)
     return (
         not any(post.intersects(region) for region in OBSTACLES.values())
         and min(abs(u - bolt) for bolt in BOLTS) >= POST_D + 2
@@ -176,7 +164,7 @@ def is_clear(point, u, other_ears):
 
 
 def report_seam_ear(name, nearest, chosen):
-    post = post_with_room(nearest)
+    post = post_plan(nearest)
     blockers = [what for what, region in OBSTACLES.items() if post.intersects(region)]
     print(
         '  seam corner %s: ring point nearest the cut (%.1f, %.1f) blocked by: %s; post at (%.1f, %.1f),'
@@ -192,12 +180,28 @@ def report_seam_ear(name, nearest, chosen):
     )
 
 
+def refuse_seam(side, distances):
+    """Stop, and say which split_offset leaves room for the ears. distances: of the clear places from the cut."""
+    shifts = [SEAM_EAR_DISTANCE - d for d in distances if d < SEAM_EAR_DISTANCE]
+    if shifts:
+        needed = SEAM_OFFSET + side * (np.ceil(min(shifts) * 10) / 10)
+        limit = 'must be at %s %.1f' % ('least' if side > 0 else 'most', needed)
+    else:
+        limit = 'must be different'
+    sys.exit(
+        'case.split_offset is %g, but %s: the controller and the keys leave no room for a cover screw'
+        ' beside the seam (the cover_*, usb_* and battery_slot options move the controller)'
+        % (SEAM_OFFSET, limit)
+    )
+
+
 def place_seam_ears(part, side, corner_ears):
     """Find places for the ears of a part (side: +1 case, -1 palm), as (name, position)."""
     steps = np.arange(0, ear_ring.length, 0.5)
     ring = np.array([ear_ring.interpolate(t).coords[0] for t in steps])
     ring_s, ring_u = seam_s_of(ring), seam_u_of(ring)
-    on_part = side * ring_s >= POST_D / 2 + 0.5
+    distance = side * ring_s
+    on_part = (distance >= SEAM_EAR_DISTANCE) & (distance <= SEAM_EAR_REACH)
     ears = []
     for end, at_end in (('left', ring_u < seam_middle), ('right', ring_u >= seam_middle)):
         indices = np.flatnonzero(on_part & at_end)
@@ -205,7 +209,10 @@ def place_seam_ears(part, side, corner_ears):
         clear = (ring[i] for i in by_distance if is_clear(ring[i], ring_u[i], corner_ears))
         chosen = next(clear, None)
         if chosen is None:
-            sys.exit('no clear seam corner post %s %s' % (part, end))
+            refuse_seam(
+                side,
+                [distance[i] for i in np.flatnonzero(at_end) if is_clear(ring[i], ring_u[i], corner_ears)],
+            )
         nearest = ring[indices[np.argmin(np.abs(ring_s[indices]))]]
         report_seam_ear('%s-%s' % (part, end), nearest, chosen)
         ears.append(('seam-%s-%s' % (part, end), chosen))
@@ -215,7 +222,8 @@ def place_seam_ears(part, side, corner_ears):
 def seam_ear_solids(ears, half):
     """The ears of a part as a solid."""
     solids = [ear(position, COVER_T)[0] ^ ear_fill for _, position in ears]
-    return m3.Manifold.batch_boolean(solids, m3.OpType.Add) ^ prism(half, -5.0, 400)
+    solid = m3.Manifold.batch_boolean(solids, m3.OpType.Add) ^ prism(half, -5.0, 400)
+    return solid - rails_room if (solid ^ rails_room).volume() > 1e-6 else solid
 
 
 def insert_holes(ears):
@@ -224,6 +232,7 @@ def insert_holes(ears):
 
 
 ear_fill = interior_fill(case_outline.buffer(-OUTER_WALL_T + 0.5, join_style=1))
+rails_room = prism(rails_plan.buffer(RAIL_GAP), COVER_T - 1.0, 300)
 case_seam_ears = place_seam_ears('case', 1, case_corner_ears)
 palm_seam_ears = place_seam_ears('palm', -1, palm_corner_ears)
 case = (case + seam_ear_solids(case_seam_ears, seam_strip(0.0, 300))) - insert_holes(case_seam_ears)

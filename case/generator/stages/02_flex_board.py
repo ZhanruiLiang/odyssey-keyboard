@@ -71,6 +71,11 @@ def mirror_layout(layout):
         mirrored['strip'] = dict(strip, poly=poly, spine=spine)
     if 'zone' in layout:
         mirrored['zone'] = dict(layout['zone'], poly=mirror_x(layout['zone']['poly']))
+    if 'owner' in layout:
+        mirrored['owner'] = [
+            (owner, [[mirror_x(ring) for ring in polygon] for polygon in polygons])
+            for owner, polygons in layout['owner']
+        ]
     mirrored['lips'] = [
         dict(lip, flat=mirror_x(lip['flat']), out=mirror_x(lip['out'])) for lip in layout['lips']
     ]
@@ -86,6 +91,31 @@ else:
 BOARD_THICKNESS = float(well_layout['pcb_t'])
 BOARD_HALF = BOARD_THICKNESS / 2
 BOARD_MID_Z = float(well_layout['z_mid'])  # height of the middle of the board, in a key's own axes
+
+
+# ---------------------------------------------------------------- are they the boards of these keys?
+def check_board(board, side):
+    """Stop if a board was made for keys in other places, or can't be made."""
+    layout = load_layout(board, side)
+    mirror = np.array([-1.0 if side == 'R' else 1.0, 1.0, 1.0])
+    heights = np.array([0.0, 0.0, floor_z if board == 'well' else 0.0])  # the well's are the key layout's
+    for kid, key in layout['keys'].items():
+        board_frame, key_matrix = np.asarray(key['M'], float)[:3], KEY[kid]['M'][:3]
+        normal, place = key_matrix[:, 2], key_matrix[:, 3] + BOARD_MID_Z * key_matrix[:, 2]
+        moved = np.abs(board_frame[:, 3] * mirror - heights - place).max()
+        tilted = np.abs(board_frame[:, 2] * mirror - normal).max()
+        if max(moved, tilted) > 0.005:
+            sys.exit(
+                'the boards in pcb/ were made for another key layout (key %s of pcb/%s, %s).'
+                ' First run: python -m odyssey build pcb' % (kid, board, side)
+            )
+    if layout.get('problems'):
+        sys.exit('the board pcb/%s (%s) cannot be made: %s' % (board, side, layout['problems'][0]))
+
+
+for board in ('well', 'thumbs'):
+    for side in 'LR':
+        check_board(board, side)
 
 
 # ---------------------------------------------------------------- coordinates
