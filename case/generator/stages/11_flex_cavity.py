@@ -13,13 +13,14 @@ A board needs space (its "room") for:
 Nothing is cut here. Stage 13 makes the case thinner over the boards, and stage 20 reports any spot
 where the case is still in the way.
 
-Takes:    the boards of stage 02; the outline and the opening; the dimensions of stage 10.
-Provides: FLEX_CLEARANCE, PARTS_DEPTH, MIN_CUT_WALL, HOLDER_WEB_Z, CABLE_ROOM
-                                       dimensions, see below
+Takes:    the boards of stage 02; the outline and the opening; body (09); the dimensions of stage 10.
+Provides: MIN_CUT_WALL, HOLDER_WEB_Z, CABLE_ROOM
+                                       dimensions, see below (FLEX_CLEARANCE, BEND_REACH, connectors:
+                                       stage 03)
           piece_rooms                  by key id: the clearance of its piece
           piece_solids, all_boards     the boards' exact solids: one per key / all
-          board_bends                  dicts with the keys a and b, and the hull m
-          connectors, connector_rooms  connectors, and (name, key id, clearance solid) of each
+          board_bends                  dicts with the keys a and b, the room m and the bend itself part
+          connector_rooms              (name, key id, clearance solid) of each connector
           left_lips, extra_right_lips  the left boards' lips; the right ones that lie elsewhere
           lip_rooms                    clearance of left_lips + extra_right_lips
           clip_lip_names               names of the lips that get a clip
@@ -31,38 +32,19 @@ Provides: FLEX_CLEARANCE, PARTS_DEPTH, MIN_CUT_WALL, HOLDER_WEB_Z, CABLE_ROOM
           open_interior_plan           plan of the open interior
 """
 
-from collections import namedtuple
-
+import fit as fit_check
 from scipy.ndimage import maximum_filter, minimum_filter
 
-FLEX_CLEARANCE = setting('FX_M', 0.5)  # clearance around the boards
-PARTS_DEPTH = setting('FX_PARTS', 2.7)  # depth of the parts under the board
 MIN_CUT_WALL = setting('FX_WMIN', 2.0)  # a cut must leave this much wall behind a visible surface
 HOLDER_WEB_Z = setting('FX_WEB', -4.5)  # bottom of the holders, for the wall checks
-BEND_REACH = setting('FX_JB', 2.5)  # a bend covers this much of both pieces
 BOARD_LIP_CLEARANCE = setting('LIP_REL', 0.1)  # clearance around a lip
 POCKET_DROP = setting('POCKET_DROP', 3.0)  # a lip without a clip comes in from this far below
-# HDGC cable connectors, 16 and 10 pins: width, depth, height; the solder joints above the board
-FFC_SOCKET_16PIN_WIDTH = setting('HDGC_W16', 18.0)
-FFC_SOCKET_10PIN_WIDTH = setting('HDGC_W10', 12.0)
-FFC_SOCKET_DEPTH = setting('HDGC_D', 2.85)
-FFC_SOCKET_HEIGHT = setting('HDGC_H', 4.54)
-SOLDER_STUB = setting('THT_STUB', 1.2)
-# the flat cables: widths; height of the channels they run in
-CABLE_16PIN_WIDTH = setting('FFC_W16', 17.0)
-CABLE_10PIN_WIDTH = setting('FFC_W10', 11.0)
+# the flat cables: height of the channels they run in
 CABLE_ROOM = setting('FFC_H', 2.0)
-KEEP_J2_ROOM = setting('J2_ON', 1.0) > 0  # keep room for the pin headers J2 with plugs on them
 stage_start = time.time()
 
 
 # ---------------------------------------------------------------- pieces
-def grown_board(kid, piece):
-    """A flat piece of a key's board, with clearance around it."""
-    region = piece_to_local(kid, piece).buffer(FLEX_CLEARANCE, join_style=2)
-    return board_slab(kid, region, -BOARD_HALF - FLEX_CLEARANCE, BOARD_HALF + FLEX_CLEARANCE)
-
-
 def grown_island(kid):
     """A key's island and its parts, with clearance around it."""
     region = Polygon(BOARD_KEYS[kid]['island']).buffer(FLEX_CLEARANCE, join_style=2)
@@ -78,81 +60,16 @@ for kid, piece in flat_pieces.items():
 
 
 # ---------------------------------------------------------------- bends
-def contacts(a, b):
-    """Where the pieces of two keys meet on the flat board."""
-    regions = []
-    same_board = BOARD_KEYS[a]['board'] == BOARD_KEYS[b]['board']
-    if same_board and flat_pieces[a].distance(flat_pieces[b]) <= 0.05:
-        overlap = flat_pieces[a].buffer(0.05).intersection(flat_pieces[b].buffer(0.05))
-        regions = [q for q in polygons_of(overlap) if q.area >= 0.05]
-    return regions
-
-
-def bend_hull(a, b, contact):
-    near = contact.buffer(BEND_REACH)
-    ends = [grown_board(kid, flat_pieces[kid].intersection(near)) for kid in (a, b)]
-    return m3.Manifold.batch_boolean(ends, m3.OpType.Add).hull()
-
-
 board_bends = []
 piece_ids = list(flat_pieces)
 for i, a in enumerate(piece_ids):
     for b in piece_ids[i + 1 :]:
-        board_bends += [dict(a=a, b=b, m=bend_hull(a, b, contact)) for contact in contacts(a, b)]
+        board_bends += [
+            dict(a=a, b=b, m=bend_hull(a, b, contact), part=bend_hull(a, b, contact, grown=False))
+            for contact in contacts(a, b)
+        ]
 
-# ---------------------------------------------------------------- connectors
-# On the underside of the boards. Positions are in the key's local coordinates. ffc_w is the width
-# of the flat cable, or 0 for a pin header.
-Connector = namedtuple('Connector', 'name kid x y width depth height ffc_w')
-
-
-def list_connectors():
-    strip, zone = well_layout['strip'], thumb_layout['zone']
-    connectors = [
-        Connector(
-            'well J1 HDGC 16P',
-            'c3r4',
-            4.62,
-            -27.8,
-            FFC_SOCKET_16PIN_WIDTH,
-            FFC_SOCKET_DEPTH,
-            FFC_SOCKET_HEIGHT,
-            CABLE_16PIN_WIDTH,
-        )
-    ]
-    if KEEP_J2_ROOM:
-        x, y = strip['x0'] + strip['s4'] * (0.3 + 10.2), strip['yn'] - 3.9
-        connectors.append(Connector('well J2 2x8 header', 'c3r4', x, y, 20.4, 5.1, 12.0, 0))
-    x, y = zone['molex'][:2]
-    connectors.append(
-        Connector(
-            'thumb J1 HDGC 10P',
-            'U2',
-            x,
-            y,
-            FFC_SOCKET_10PIN_WIDTH,
-            FFC_SOCKET_DEPTH,
-            FFC_SOCKET_HEIGHT,
-            CABLE_10PIN_WIDTH,
-        )
-    )
-    if KEEP_J2_ROOM:
-        x, y = zone['header'][:2]
-        connectors.append(Connector('thumb J2 2x5 header', 'U2', x, y, *zone['header_box'][:3], 0))
-    return connectors
-
-
-def connector_room(c):
-    """Room for a connector below the board, and for the solder on its pins above."""
-    body_bottom = -BOARD_HALF - c.height - FLEX_CLEARANCE
-    width, depth = c.width + 2 * FLEX_CLEARANCE, c.depth + 2 * FLEX_CLEARANCE
-    stubs_top = BOARD_HALF + SOLDER_STUB + FLEX_CLEARANCE
-    return board_box(c.kid, c.x, c.y, width, depth, body_bottom, -BOARD_HALF + 0.01) + board_box(
-        c.kid, c.x, c.y, c.width - 1.0, 2.6, BOARD_HALF - 0.01, stubs_top
-    )
-
-
-connectors = list_connectors()
+# ---------------------------------------------------------------- connectors (listed in stage 03)
 connector_rooms = [(c.name, c.kid, connector_room(c)) for c in connectors]
 
 
@@ -335,7 +252,6 @@ def corner_ear(corner, angle):
     return np.array(shapely.ops.nearest_points(corner, crossings)[1].coords[0])
 
 
-corner_ears = [(name, corner_ear(corner, angle)) for name, corner, angle in CORNERS]
 # where the inside is open from below, so that a bolt can be reached
 open_interior_plan = case_outline.buffer(-BOTTOM_INSET, join_style=1).difference(
     joined_opening.buffer(WELL_WALL, join_style=1)
@@ -345,6 +261,49 @@ open_interior_plan = case_outline.buffer(-BOTTOM_INSET, join_style=1).difference
 def vertical_cylinder(centre, diameter, z0, z1):
     cylinder = m3.Manifold.cylinder(z1 - z0, diameter / 2, diameter / 2, 64)
     return cylinder.translate([centre[0], centre[1], z0])
+
+
+# An insert needs ABOVE_INSERT_HOLE of material over its hole. Where the case as it stands (its top, a key's switch
+# cavity or room) or a board's room leaves less, the ear moves along the ring to the nearest place where it doesn't, at
+# most CORNER_EAR_REACH away. It is measured like stage 14's fit check measures the finished case.
+CORNER_EAR_REACH = 20.0
+CORNER_MOVERS = {
+    'back-pinky': 'case.back_margin, case.pinky_margin',
+    'back-inner': 'case.back_margin, case.thumb_margin',
+    'front-inner': 'case.palm_length, case.palm_front_height',
+    'front-pinky': 'case.palm_length, case.palm_front_pinky_height',
+}
+insert_room = body - flex_room
+
+
+def insert_is_clear(centre):
+    above = fit_check.material_above(insert_room, [centre], INSERT_HOLE, COVER_T + INSERT_HOLE_DEPTH, vertical_cylinder)
+    return above >= ABOVE_INSERT_HOLE
+
+
+def clear_corner_ear(name, corner, angle):
+    """The position of the ear in a corner, moved along the ring if the case is in the way of its insert."""
+    first = corner_ear(corner, angle)
+    chosen = first
+    if not insert_is_clear(first):
+        start = ear_ring.project(Point(first))
+        shifts = sorted(np.arange(-CORNER_EAR_REACH, CORNER_EAR_REACH + 0.25, 0.5), key=abs)
+        places = (np.array(ear_ring.interpolate((start + d) % ear_ring.length).coords[0]) for d in shifts)
+        chosen = next((p for p in places if insert_is_clear(p)), None)
+        if chosen is None:
+            sys.exit(
+                'the keys, boards or top leave no room over the cover screw insert in the %s corner: use a shorter'
+                ' case.insert_length or a thinner cover_thickness, or more room there (%s)'
+                % (name, CORNER_MOVERS[name])
+            )
+        print(
+            'corner ear %s: moved %.1f mm along the wall, a key, board or the top is over its insert at (%.1f, %.1f)'
+            % (name, np.linalg.norm(chosen - first), *first)
+        )
+    return chosen
+
+
+corner_ears = [(name, clear_corner_ear(name, corner, angle)) for name, corner, angle in CORNERS]
 
 
 def ear_plan(centre):
@@ -384,4 +343,7 @@ def ear(centre, z0=None):
         ]
     )
     top = top ^ prism(case_outline.buffer(-0.3, join_style=1), z0, 300)
-    return rim + top, rise
+    solid = rim + top
+    if (solid ^ flex_room).volume() > 1e-3:  # more than rounding: like the collars, it leaves the boards room
+        solid = solid - flex_room
+    return solid, rise

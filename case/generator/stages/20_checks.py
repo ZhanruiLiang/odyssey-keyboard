@@ -25,7 +25,7 @@ def free_memory():
     """Delete large solids that are no longer needed, to stay within 10 GB of memory."""
     unneeded = (
         'PARTS uncut_body palm hollow pieces solid_pieces kept finished finished_mesh rejoined voids'
-        ' body_filled rejoined_filled open_interior hollows below_walls band_fill ear_fill'
+        ' body_filled rejoined_filled open_interior hollows below_walls seam_band ear_fill'
     )
     for name in unneeded.split():
         globals().pop(name, None)
@@ -168,29 +168,6 @@ report_clips()
 
 
 # ---------------------------------------------------------------- samples of skin and case
-def skin_samples():
-    """Points on the visible surface."""
-    points = [
-        np.c_[
-            fine_grid_x[in_outline_fine], fine_grid_y[in_outline_fine], visible_top[in_outline_fine]
-        ]
-    ]
-    mid_x, mid_y = (fine_grid_x[:, :-1] + fine_grid_x[:, 1:]) / 2, (
-        fine_grid_y[:-1, :] + fine_grid_y[1:, :]
-    ) / 2
-    for z0, z1, x, y in (
-        (visible_top[:-1, :], visible_top[1:, :], fine_grid_x[:-1, :], mid_y),
-        (visible_top[:, :-1], visible_top[:, 1:], mid_x, fine_grid_y[:, :-1]),
-    ):
-        step = np.abs(z0 - z1) > FINE_STEP
-        low, high = np.minimum(z0, z1)[step], np.maximum(z0, z1)[step]
-        for px, py, pz0, pz1 in zip(x[step], y[step], low, high):
-            z = np.arange(pz0, pz1, FINE_STEP)
-            points.append(np.c_[np.full(len(z), px), np.full(len(z), py), z])
-    points = np.vstack(points)
-    return points[points[:, 2] > 0.05]
-
-
 skin = skin_samples()
 skin_tree = cKDTree(skin)
 print('flex check: skin (height field + steps) %d samples' % len(skin))
@@ -616,3 +593,6 @@ if SETTINGS.get('FLEXRENDER', '1') != '0':
     draw_sections(os.path.join(render_folder, 'flexcav_sections.png'))
     draw_bottom_view(os.path.join(render_folder, 'flexcav_bottom.png'))
     print('renders written to', render_folder)
+
+# ---------------------------------------------------------------- fit check (see fit.py)
+fit_check.summary()

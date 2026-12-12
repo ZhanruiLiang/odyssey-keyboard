@@ -413,7 +413,8 @@ def add_keys(collection, with_switches):
     with open(KEY_FRAMES) as f:
         keys = json.load(f)['keys']
     with open(HOLDERS) as f:
-        floor_z = json.load(f)['floorZ']  # the height that is z = 0 in the case
+        meta = json.load(f)
+    floor_z = meta['floorZ'] - meta['lift']  # the height that is z = 0 in the case, with the keys lifted
     switches, caps = [], []
     for key in keys:
         frame = Matrix.Translation((0, 0, -floor_z * MM)) @ to_metres(key['matrix'])

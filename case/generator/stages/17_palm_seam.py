@@ -25,9 +25,11 @@ def interior_fill(region):
 beside_openings = case_outline.buffer(-OUTER_WALL_T + 0.5, join_style=1).difference(
     joined_opening.buffer(WELL_WALL - 0.5, join_style=1)
 )
-band_fill = interior_fill(beside_openings)
+# the rails stay clear of the bands, and of the ears beside the seam below
+rails_room = prism(rails_plan.buffer(RAIL_GAP), COVER_T - 1.0, 300)
 # only above the cover
-body = body + (band_fill ^ prism(seam_strip(-SEAM_PALM_T, SEAM_CASE_T), COVER_T, 300))
+seam_band = interior_fill(beside_openings) ^ prism(seam_strip(-SEAM_PALM_T, SEAM_CASE_T), COVER_T, 300)
+body = body + (seam_band - rails_room if (seam_band ^ rails_room).volume() > 1e-6 else seam_band)
 
 # ---------------------------------------------------------------- bolts
 reachable = open_interior_plan.intersection(seam_strip(SEAM_CASE_T, 300))
@@ -188,11 +190,17 @@ def refuse_seam(side, distances):
         limit = 'must be at %s %.1f' % ('least' if side > 0 else 'most', needed)
     else:
         limit = 'must be different'
-    sys.exit(
-        'case.split_offset is %g, but %s: the controller and the keys leave no room for a cover screw'
-        ' beside the seam (the cover_*, usb_* and battery_slot options move the controller)'
-        % (SEAM_OFFSET, limit)
-    )
+    if side > 0:
+        why = (
+            'the keys, their boards and the controller leave no room for a cover screw beside the seam (the cover_*,'
+            ' usb_* and battery_slot options move the controller)'
+        )
+    else:
+        why = (
+            'the palm rest in front of the seam leaves no room for its cover screws (a longer palm_length or a'
+            ' smaller palm_corner_radius makes room)'
+        )
+    sys.exit('case.split_offset is %g, but %s: %s' % (SEAM_OFFSET, limit, why))
 
 
 def place_seam_ears(part, side, corner_ears):
@@ -232,7 +240,6 @@ def insert_holes(ears):
 
 
 ear_fill = interior_fill(case_outline.buffer(-OUTER_WALL_T + 0.5, join_style=1))
-rails_room = prism(rails_plan.buffer(RAIL_GAP), COVER_T - 1.0, 300)
 case_seam_ears = place_seam_ears('case', 1, case_corner_ears)
 palm_seam_ears = place_seam_ears('palm', -1, palm_corner_ears)
 case = (case + seam_ear_solids(case_seam_ears, seam_strip(0.0, 300))) - insert_holes(case_seam_ears)
@@ -251,3 +258,35 @@ print(
 )
 case = case - m3.Manifold.batch_boolean(case_cuts, m3.OpType.Add)
 palm = palm - m3.Manifold.batch_boolean(palm_cuts, m3.OpType.Add)
+
+# ---------------------------------------------------------------- fit check (see fit.py)
+fit_check.begin()
+fit_seam_ears = seam_ear_solids(case_seam_ears, seam_strip(0.0, 300)) + palm_ear_solids
+fit_check.overlap(
+    'seam ears',
+    'key PCBs, their clearance, controller',
+    fit_check.volume_of(fit_seam_ears, fit_ear_neighbours),
+    'ear_diameter, insert_length, cover_thickness, screw_head_diameter, split_offset',
+)
+for fit_name, fit_part, fit_ears in (('case', case, case_seam_ears), ('palm', palm, palm_seam_ears)):
+    fit_check.pair(
+        'insert hole top (%s seam ears)' % fit_name,
+        'first void above it in the %s' % fit_name,
+        ABOVE_INSERT_HOLE,
+        fit_check.material_above(
+            fit_part, [position for _, position in fit_ears], INSERT_HOLE, insert_hole_top, vertical_cylinder
+        ),
+        'insert_length, cover_thickness, screw_head_diameter, palm_apex_height, palm_front_height,'
+        ' palm_front_pinky_height',
+    )
+fit_bolts = fit_check.union(case_cuts[1:] + palm_cuts[1:])
+for fit_name, fit_part in (
+    ('key PCBs', all_boards),
+    ('controller', controller),
+    ('rails', controller_rails),
+    ('battery room', fit_battery_room),
+):
+    fit_check.overlap(
+        'seam bolts and nuts', fit_name, fit_check.volume_of(fit_bolts, fit_part), 'split_offset, nut_width'
+    )
+fit_check.stop_if_failed('17')

@@ -9,82 +9,98 @@ halves = ["L", "R"]       # which halves of the case to write: left, right or bo
 
 [case]
 # -- key well and lips
-key_clearance = 1.0       # mm   gap between each keycap and the edge of its key opening, up to 2
-keycap_height = 16.0      # mm   height of the keycap space kept free above each switch plate
+key_clearance = 1.0       # mm   gap between each keycap and the edge of its key opening: 0.5 to 1.1 (some [layout]s
+                          #      allow less: the case between thumb and key-well openings stays 0.4 wide)
+keycap_height = 16.0      # mm   height of the keycap space kept free above each switch plate: 10 to 18
 # A plate is the flat surface that a key's switch clips into. A lip is the edge of the case around the keys.
-rim_side = 4.5            # mm   height of the side lips above the plates
-rim_front = 3.0           # mm   height of the front lip (bottom row) above the plates
-rim_back = 5.0            # mm   height of the back lip (number row) above the plates
-rim_thumb = 2.5           # mm   height of the lip around the thumb keys above their plates
+rim_side = 4.5            # mm   height of the side lips above the plates: 0 to 8
+rim_front = 3.0           # mm   height of the front lip (bottom row) above the plates: 0 to 3.5
+rim_back = 5.0            # mm   height of the back lip (number row) above the plates: 0 to 8
+rim_thumb = 2.5           # mm   height of the lip around the thumb keys above their plates: 0 to 8
 side_lift = 2.0           # mm   how much higher the left and right sides of the case are than those lips, to hide more
                           #      of the switches. The palm, the front and the back stay as they are. 0: not raised
-                          #      (with less than about 1.3, the right side still rises by 1.3: that makes it smooth)
+                          #      (with less than about 1.3, the right side still rises by 1.3: that makes it smooth).
+                          #      0 to 6; rim_side + side_lift stays below keycap_height
 
 # -- outline
-back_margin = 9.0         # mm   case strip behind the middle of the number-row keycaps, where it is thinnest: about 7 or
-                          #      more. Behind a cap's corners it can be 1.5 thinner
-pinky_margin = 11.0       # mm   case strip beside the pinky column
-thumb_margin = 10.0       # mm   case strip outside the thumb cluster, up to 13
+back_margin = 9.0         # mm   case strip behind the middle of the number-row keycaps, where it is thinnest: 7 to 30.
+                          #      Behind a cap's corners it can be 1.5 thinner
+pinky_margin = 11.0       # mm   case strip beside the pinky column: 3 to 30
+thumb_margin = 10.0       # mm   case strip outside the thumb cluster: 8 to 13
 corner_radius = 20.0      # mm   radius of the back corners of the outline. Above about 25, the back moves out to make room for
-                          #      the controller; 38 at most
-palm_corner_radius = 25.0 # mm   radius of the front-pinky palm corner (the front-inner corner is 1.25 x this)
-top_edge_round = 2.5      # mm   round on the outer top edge
-opening_edge_round = 1.5  # mm   round on the edges of the key openings
+                          #      the controller. 1 to 38. The back pinky corner is made smaller where it would leave less
+                          #      than 2.5 mm of case beside the pinky keys
+palm_corner_radius = 25.0 # mm   radius of the front-pinky palm corner (the front-inner corner is 1.25 x this): 1 to 40
+top_edge_round = 2.5      # mm   round on the outer top edge: 0 to 6
+opening_edge_round = 1.5  # mm   round on the edges of the key openings: 0.5 to 2.5
 
 # -- palm rest
-palm_length = 85.0        # mm   palm rest length in front of the lowest key
-palm_apex_height = 45.3   # mm   palm height at its highest point (in front of the main thumb key): 43.9 to 47.8
+# The front heights are measured from the key datum: the desk, when the keys are not lifted. The keys rise with a thicker
+# cover, and the palm rest rises with them. The apex is measured from the edge of the thumb opening behind it.
+palm_length = 85.0        # mm   palm rest length in front of the lowest key: 70 to 100
+palm_apex_height = 1.4    # mm   palm height at its highest point (in front of the main thumb key), above the edge of the
+                          #      thumb opening there: 0 to 3.9. It stays below the thumb keycaps
 palm_apex_offset = -9.5   # mm   how far the palm's ridge, which starts at that point, is to the inner side of the middle of the
                           #      main thumb key (below 0: to the pinky side): -25 to 10
 palm_inner_slope = 8.0    # deg  how steeply the front half of the palm falls from that ridge to the inner side: 3 to 12. Nearer
                           #      to the thumbs, it follows the edge of their opening
-palm_front_height = 28.7  # mm   palm height at the front edge, under the apex
-palm_front_pinky_height = 20.4  # mm   palm height at the front-pinky corner
-split_offset = 7.0        # mm   distance from the key openings forward to the seam between case and palm rest, at least
-split_chamfer = 0.8       # mm   45 deg chamfer on both visible edges of the seam
-nut_width = 5.7           # mm   width of the pockets for the palm rest's M3 nuts (nut 5.5 + gap 0.2)
+palm_front_height = 28.7  # mm   palm height at the front edge, under the apex: 20 to 40
+palm_front_pinky_height = 20.4  # mm   palm height at the front-pinky corner: 12 to 40
+split_offset = 7.0        # mm   distance from the key openings forward to the seam between case and palm rest, at least:
+                          #      0 to 20
+split_chamfer = 0.8       # mm   45 deg chamfer on both visible edges of the seam: 0 to 2
+nut_width = 5.7           # mm   width of the pockets for the palm rest's M3 nuts (nut 5.5 + gap 0.2): 5.5 to 5.95
 
 # -- shell
-top_skin = 3.0            # mm   thickness of the case's top
-skin_min = 1.2            # mm   the top gets thinner to make room for the boards, but never thinner than this
-board_clearance = 0.5     # mm   gap between the boards and the top
-wall_thickness = 3.0      # mm   outer wall thickness
+top_skin = 3.0            # mm   thickness of the case's top: 2 to 3.5
+skin_min = 1.2            # mm   the top gets thinner to make room for the boards, but never thinner than this: 0.8 to
+                          #      1.3, and at most top_skin
+board_clearance = 0.5     # mm   gap between the boards and the top: 0 to 1
+wall_thickness = 3.0      # mm   outer wall thickness: 2 to 3
 
 # -- bottom covers and heat-set inserts
-cover_thickness = 3.0     # mm   bottom cover plate thickness
-cover_clearance = 0.2     # mm   gap around each cover in its recess (also the gap between the two cover halves)
-cover_ledge = 2.5         # mm   width of the ledge the cover rests on
-insert_diameter = 4.6     # mm   heat-set insert outer diameter
-insert_length = 5.7       # mm   heat-set insert length
-# insert_hole = 4.45      # mm   insert hole diameter (default: insert_diameter - 0.15)
-# insert_hole_depth = 6.7 # mm   insert hole depth (default: insert_length + 1.0)
-ear_diameter = 11.0       # mm   diameter of the posts that hold the inserts
-screw_hole = 3.4          # mm   clearance hole of the cover screws (M3)
-screw_head_diameter = 6.9 # mm   width of the countersink for the screw head (an ISO 10642 M3 head is at most 6.72)
+cover_thickness = 3.0     # mm   bottom cover plate thickness: 2.2 to 4.75 (M3 x 8 screws). The keys sit so that the
+                          #      lowest part under them (sockets, switch pins) is at least 1 mm above the cover, so a
+                          #      thicker cover lifts the keys: after a change, run python tools/assets.py inputs
+cover_clearance = 0.2     # mm   gap around each cover in its recess (also the gap between the two cover halves): 0.05
+                          #      to 1
+cover_ledge = 2.5         # mm   width of the ledge the cover rests on: 1.5 to 4
+insert_diameter = 4.6     # mm   heat-set insert outer diameter: 3.15 to 6
+insert_length = 5.7       # mm   heat-set insert length: 3 to 8. The insert holes follow both: insert_diameter - 0.15
+                          #      wide, insert_length + 1.0 deep, deeper where a thin cover lets the screws reach further
+ear_diameter = 11.0       # mm   diameter of the posts that hold the inserts: 9.05 to 11
+screw_hole = 3.4          # mm   clearance hole of the cover screws (M3): 3.05 to 3.6
+screw_head_diameter = 6.9 # mm   width of the countersink for the screw head (an ISO 10642 M3 head is at most 6.72):
+                          #      6.82 to 7
 
 # -- back wall and controller
-usb_port_height = 13.0    # mm   height of the USB-C panel port centre above the desk
-# usb_port_x = 57.5       # mm   x of the USB-C port centre (default: derived from the controller position)
-switch_offset = 31.9      # mm   distance from the USB-C port to the power switch along the back wall
-switch_clearance = 0.35   # mm   gap around the power switch's lever
-battery_slot = 6.0        # mm   height of the battery slot under the controller board
-rail_clearance = 0.35     # mm   gap between the controller board and the rails over it
+usb_port_height = 13.0    # mm   height of the USB-C panel port centre above the desk: 9 to 24; a lower port is
+                          #      raised to just clear the cover's ledge: 10.8, more with a thicker cover
+usb_port_offset = 20.0    # mm   from the controller's USB-C socket to the USB-C panel port centre, sideways toward
+                          #      the pinky side: 16 to 30; where the back wall curves into the corner, the port
+                          #      moves on to where it is straight
+switch_offset = 4.3       # mm   gap along the back wall from the USB-C port's plate to the power switch, on the
+                          #      pinky side: 0.8 to 30
+switch_clearance = 0.35   # mm   gap around the power switch's lever: 0 to 1.65
+battery_slot = 6.0        # mm   height of the battery slot under the controller board: 5 to 8
+rail_clearance = 0.35     # mm   gap between the controller board and the rails over it: 0.1 to 1
 reserve_header_space = true  # keep room for the 2x8 and 2x5 pin headers on the boards, for hand wiring
 usb_cable_bend_radius = 10.0  # mm   how tightly the USB cable can bend between the back wall and the controller board;
-                          #      a larger radius moves the board further forward
+                          #      a larger radius moves the board further forward. 5 to 15
 
 # -- display window
 display_window = true     # a window for the 0.91" 128x32 OLED display
-display_wall_margin = 10.1  # mm   from the rounded edge of the inner side wall to the window (by default 0.9 to 13.9)
+display_wall_margin = 12.6  # mm   from the outer face of the inner side wall to the window: 6 to 14; ignored without
+                          #      a window
 
 # -- build
-surface_resolution = 0.3  # mm   grid step of the top surface (smaller: finer and slower)
+surface_resolution = 0.3  # mm   grid step of the top surface (smaller: finer and slower): 0.1 to 0.5
 skin_map = true           # write skin_map.png, a picture of how thick the case's top is
 flex_renders = true       # write flexcav_sections.png and flexcav_bottom.png, pictures of the boards in the case
 
 [case.advanced]
-# Any other setting in case/generator/stages/, by the name it has there in setting('NAME', default). Nothing checks
-# if the values make sense. Example:
+# Any other setting in case/generator/stages/, by the name it has there in setting('NAME', default). The checks of the
+# settings above use these values too; nothing else checks them. Example:
 # RCVX = 2.0              # mm   corner radius of the key openings
 
 [layout]

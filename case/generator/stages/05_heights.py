@@ -113,12 +113,16 @@ back_lip_end_slope = (back_lip_end_z - back_lip_start_z - 4 * setting('ARCH', -1
     back_lip_end_x - past_c1_x
 )
 level_end_z = back_lip_end_z - back_lip_start_z - c1_slope * (back_lip_end_x - c0_c1_x)
-climb_length = 2 * (back_lip_end_x - climb_x - level_end_z / (back_lip_end_slope - c1_slope))
-if not 0 < climb_length <= back_lip_end_x - climb_x:
-    sys.exit(
-        'the lip behind the number row cannot climb smoothly from c1 to c6: bring curl_c0_c1, curl_c5 and the'
-        ' rolls in [layout] closer to their defaults'
-    )
+climb_room = back_lip_end_x - climb_x
+if back_lip_end_slope != c1_slope:
+    climb_length = 2 * (climb_room - level_end_z / (back_lip_end_slope - c1_slope))
+else:
+    climb_length = 0.0
+if not 0 < climb_length <= climb_room:
+    # c1 and c6 are too far apart in height for that slope at c6: the climb then takes the whole way from c1, and
+    # the slope at c6 is what that needs
+    climb_length = climb_room
+    back_lip_end_slope = c1_slope + 2 * level_end_z / climb_room
 
 
 def smoothstep_integral(x, start, width):
@@ -158,17 +162,18 @@ def on_back_edge(p):
 # back_lip_z becomes level behind the middle of c6r0, but that key's plate still rises. The lip would
 # go level and then climb again. Instead it runs straight from there to the end of the edge.
 def c6_back_edge_end():
+    """x of the far end of the opening's edge that crosses back_lip_end_x behind c6r0."""
     boundary = np.asarray(straight_c6_main_opening.exterior.coords)
-    edges = [
-        (a, b)
+    # the edges that cross x = back_lip_end_x, with the y where they cross it
+    crossings = [
+        (a[1] + (b[1] - a[1]) * (back_lip_end_x - a[0]) / (b[0] - a[0]), a, b)
         for a, b in zip(boundary[:-1], boundary[1:])
-        if min(a[0], b[0]) < back_lip_end_x < max(a[0], b[0]) and min(a[1], b[1]) > c6_back_y - 1
+        if min(a[0], b[0]) <= back_lip_end_x < max(a[0], b[0])
     ]
-    if len(edges) != 1:
-        sys.exit(
-            'C6R0 BACK LIP: c6r0 back edge not found on the opening (%d candidates)' % len(edges)
-        )
-    a, b = edges[0]
+    behind = [crossing for crossing in crossings if crossing[0] > c6_back_y - 1]
+    if not behind:
+        sys.exit('C6R0 BACK LIP: c6r0 back edge not found on the opening')
+    _, a, b = max(behind, key=lambda crossing: crossing[0])
     return float(max(a[0], b[0]))
 
 

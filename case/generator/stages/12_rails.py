@@ -215,7 +215,7 @@ def check_port_height(x, half_w):
     xs = np.linspace(x - half_w, x + half_w, 9)
     top = min(float(top_spline.ev(wall_y(q) - 2.0, q)) for q in xs) - TOP_T
     least, most = ledge_top + PORT_HALF_H - 0.2, top - PORT_HALF_H
-    if not least <= usb_z <= most:
+    if not least - 1e-6 <= usb_z <= most:  # odyssey.py raises a low port to this least, summed in another order
         sys.exit(
             'case.usb_port_height is %g, but must be from %.1f to %.1f: between the ledge of the bottom'
             ' cover (cover_thickness, cover_ledge) and the top of the case' % (usb_z, least, most)
@@ -256,8 +256,31 @@ def chord_frame(x0, x1, x_origin, z):
 # ---------------------------------------------------------------- USB-C extender
 usb_mouth_x = (reference_centre + usb_mouth[0] * U_AXIS + usb_mouth[1] * W_AXIS)[0]
 usb_z = setting('USB_Z', 13.0)
-usb_x = setting('USB_XC', float(np.round(usb_mouth_x - setting('USB_PORTDX', 20.0), 1)))
-check_wall('usb_port_x', usb_x, usb_x, 16, lambda value: value)
+USB_OFFSET = setting('USB_PORTDX', 20.0)  # in x from the controller's USB-C socket to the port, toward the pinky side
+
+
+def usb_place(offset):
+    """x of the port's middle."""
+    return float(np.round(usb_mouth_x - offset, 1))
+
+
+def straight_offset(offset):
+    """The least offset from this one at which the back wall is straight for the port. Beside the controller the wall
+    curves into the back corner, more so with a large corner_radius: there the port moves on, toward the pinky side.
+    """
+    tried = offset + np.arange(0.0, 60.0, 0.5)
+    straight = [q for q in tried if wall_is_straight(usb_place(q), 16)]
+    return float(straight[0]) if straight else offset
+
+
+usb_offset = USB_OFFSET if 'USB_XC' in SETTINGS else straight_offset(USB_OFFSET)
+if usb_offset != USB_OFFSET:
+    print(
+        '[case] usb_port_offset %g: the back wall curves into the corner there (corner_radius %g), so the port is'
+        ' at %g' % (USB_OFFSET, setting('CORNER', 20), usb_offset)
+    )
+usb_x = setting('USB_XC', usb_place(usb_offset))
+check_wall('usb_port_offset', USB_OFFSET, usb_x, 16, usb_place)
 check_port_height(usb_x, 16)
 usb_frame, usb_chord, usb_normal, usb_wall_high, usb_wall_low = chord_frame(
     usb_x - 16, usb_x + 16, usb_x, usb_z
@@ -551,3 +574,27 @@ for name, solid in clearances:
             '  controller clash with %s clearance: %.3f mm3, bbox %s'
             % (name, clash.volume(), bounds)
         )
+
+# ---------------------------------------------------------------- fit check (see fit.py)
+
+fit_check.begin()
+fit_check.pair(
+    'cover top',
+    'lowest part under the keys (socket, switch pins, pegs)',
+    fit_check.PART_ROOM,
+    fit_check.lowest_part(KEYS) - COVER_T,
+    'cover_thickness; the keys follow it after python tools/assets.py inputs',
+)
+fit_clash = fit_check.volume_of(controller, flex_room)
+fit_check.overlap(
+    'controller',
+    'board clearance (%s)'
+    % (
+        fit_check.worst(controller, clearances)[1]
+        if fit_clash > fit_check.MOST_OVERLAP
+        else 'boards, connectors, bends, lips, thumb slide'
+    ),
+    fit_clash,
+    'battery_slot, cover_thickness, usb_cable_bend_radius, reserve_header_space, the thumb options in [layout]',
+)
+fit_check.stop_if_failed('12')

@@ -130,6 +130,15 @@ def check_reach(gates, log):
     gates.check('every board / bend reachable', ok, '%s / %s' % (reached, wanted))
 
 
+def check_fit(gates, log):
+    """The fit check of the stages (case/generator/fit.py): it ran, and every pair is clear."""
+    summary = re.search(r'fit check: (\d+) pairs, (\d+) failed', log)
+    failed = [line.strip() for line in log.split('\n') if line.startswith('fit: ') and line.endswith(' FAIL')]
+    ok = bool(summary) and summary.group(2) == '0' and not failed
+    info = '; '.join(failed) or (summary.group(0) if summary else 'missing')
+    gates.check('part fit: every pair clear', ok, info)
+
+
 def check_log(gates, log):
     print('== build log gates')
     check_parts(gates, log)
@@ -138,6 +147,7 @@ def check_log(gates, log):
     check_thumb_hooks(gates, log)
     check_skin(gates, log)
     check_reach(gates, log)
+    check_fit(gates, log)
 
 
 # ---------------------------------------------------------------- the case's mesh

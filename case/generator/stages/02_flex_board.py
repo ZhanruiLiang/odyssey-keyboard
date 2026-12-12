@@ -27,6 +27,11 @@ Provides: well_layout, thumb_layout     the left layouts
           BOARD_THICKNESS, BOARD_HALF   board thickness, and half of it
           PCB_DIR                       the pcb folder
           SKIN_MIN, SKIN_BOARD_GAP      thinnest skin that may stay over a board; board clearance
+          PARTS_DEPTH                   depth of the parts under the board
+          bare_row, tuck_moves, thumb_back_edge, TUCK_*, SQUEEZE, HOOK_REACH, MAX_TUCK_OVERLAP
+                                        the thumb board's rows and the upper row's way in (stage 14)
+Stops:    if a board comes closer than SKIN_MIN to a plate of the other board's keys, or the thumb board's
+          rows go into each other on the upper row's way in.
 """
 
 import matplotlib.tri as mtri
@@ -98,7 +103,8 @@ def check_board(board, side):
     """Stop if a board was made for keys in other places, or can't be made."""
     layout = load_layout(board, side)
     mirror = np.array([-1.0 if side == 'R' else 1.0, 1.0, 1.0])
-    heights = np.array([0.0, 0.0, floor_z if board == 'well' else 0.0])  # the well's are the key layout's
+    # the well's are in the key layout's heights, the thumbs' in the case's before the keys were lifted
+    heights = np.array([0.0, 0.0, (floor_z if board == 'well' else 0.0) - KEY_LIFT])
     for kid, key in layout['keys'].items():
         board_frame, key_matrix = np.asarray(key['M'], float)[:3], KEY[kid]['M'][:3]
         normal, place = key_matrix[:, 2], key_matrix[:, 3] + BOARD_MID_Z * key_matrix[:, 2]
@@ -283,3 +289,150 @@ def board_box(kid, cx, cy, width, depth, z0, z1):
 def piece_to_local(kid, piece):
     pose = BOARD_KEYS[kid]['pose']
     return shapely.transform(piece, lambda P: flat_to_local(pose, P))
+
+
+# ---------------------------------------------------------------- boards beside the other board's plates
+# Each key's plate is part of the case, so it stays SKIN_MIN from the boards. The keys' own boards lie under
+# their plates, but one board can pass beside a key of the other (the thumb board's zone behind U2 beside
+# c6's plates): that only the key layout sets, so it is measured here, before anything is built.
+def board_surface_points(kid, step=0.2):
+    """Points on both faces and the edges of a key's piece of board, in the world."""
+    region = piece_to_local(kid, flat_pieces[kid])
+    x0, y0, x1, y1 = region.bounds
+    grid = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
+    inside = shapely.contains_xy(region, grid[0].ravel(), grid[1].ravel())
+    flat = [np.c_[grid[0].ravel()[inside], grid[1].ravel()[inside]]]
+    for polygon in polygons_of(region):
+        for ring in [polygon.exterior, *polygon.interiors]:
+            flat.append(np.asarray(ring.segmentize(step / 2).coords, float))
+    flat = np.vstack(flat)
+    faces = [np.c_[flat, np.full(len(flat), z), np.ones(len(flat))] for z in (-BOARD_HALF, BOARD_HALF)]
+    return (np.vstack(faces) @ BOARD_KEYS[kid]['T'].T)[:, :3]
+
+
+def nearest_to_plate(key, points):
+    """The distance from a key's plate (its 18 mm square, or longer for a longer key) to the nearest of the
+    points, and that point in the key's axes."""
+    local = (np.c_[points, np.ones(len(points))] @ np.linalg.inv(key['M']).T)[:, :3]
+    half = np.array([9.0, 9.0 * key['u']])
+    beyond = np.maximum(np.abs(local[:, :2]) - half, 0.0)
+    distance = np.sqrt((beyond**2).sum(1) + local[:, 2] ** 2)
+    nearest = int(np.argmin(distance))
+    return distance[nearest], local[nearest]
+
+
+def check_boards_beside_plates():
+    """Stop if a board comes closer than SKIN_MIN to a plate of a key on the other board."""
+    worst = (np.inf, None, None, None)
+    for kid in BOARD_KEYS:
+        points = board_surface_points(kid)
+        for plate_kid, plate_key in KEY.items():
+            if plate_kid in BOARD_KEYS and BOARD_KEYS[plate_kid]['board'] != BOARD_KEYS[kid]['board']:
+                gap, where = nearest_to_plate(plate_key, points)
+                if gap < worst[0]:
+                    worst = (gap, kid, plate_kid, where)
+    gap, kid, plate_kid, where = worst
+    if gap < SKIN_MIN:
+        # below the plate's plane, a lower board is farther from it
+        way = 'more' if where[2] > 0 else 'less'
+        sys.exit(
+            'the board at %s comes %.2f mm from the plate of %s, case.skin_min is %.2f: set %s'
+            ' layout.upper_thumb_tilt or layout.upper_thumb_height, a larger layout.thumb_distance, or a'
+            ' smaller case.skin_min' % (kid, gap, plate_kid, SKIN_MIN, way)
+        )
+
+
+check_boards_beside_plates()
+
+
+# ---------------------------------------------------------------- the upper thumb row's way in
+# The thumb board's upper row goes in after the lower one, tilted and squeezed toward it, and turns up past the hooks
+# (stage 14). Whether its rows then go into each other only the thumb keys' layout sets: that is measured here.
+HOOK_REACH = setting('HOOK_REACH', 1.0)  # the hooks reach this far under the thumb board
+
+PARTS_DEPTH = setting('FX_PARTS', 2.7)  # depth of the parts under the board
+
+MAX_TUCK_OVERLAP = 0.5  # mm3 that may be in the way of the thumb board: thin enough to bend past
+SQUEEZE = HOOK_REACH + 0.2  # how far the rows of keys are squeezed together
+
+# The upper row's way in, as (how far its back edge is below its place, how far squeezed). At the first, the back
+# edge is below the hooks.
+TUCK_PATH = [(drop, 1) for drop in (4.5, 3.75, 3, 2.25, 1.5, 0.75)]
+TUCK_PATH += [(0.75, 0.85), (0.75, 0.7), (0.75, 0.4), (0.6, 0.35), (0.45, 0.3), (0.3, 0.2), (0.15, 0.1), (0, 0)]
+TUCK_HOOK_DROP = 0.75  # the back edge is this far below its place when it goes back over the hooks
+TUCK_FRONT_DROPS = np.arange(0, 3.01, 0.25)  # its front edge may be this far below its place until then
+
+
+def thumb_back_edge():
+    """The straight back edge of the thumb board: x of its ends, and y, in U2's local coordinates.
+
+    Only the part that the left and the right board share.
+    """
+    layouts = [thumb_layout] + ([right_thumb_layout] if BOARD_UNION else [])
+    zones = [np.array(layout['zone']['poly']) for layout in layouts]
+    y = max(zone[:, 1].max() for zone in zones)
+    ends = [zone[zone[:, 1] > y - 0.01, 0] for zone in zones]
+    return max(x.min() for x in ends), min(x.max() for x in ends), y
+
+
+def stiff_piece(kid):
+    """The part of a thumb board that moves with a key, in the key's local coordinates. Unlike flat_pieces, it
+    doesn't include the arm, which bends, or the ends of other keys' lips.
+    """
+    polygons = []
+    for layout in [thumb_layout] + ([right_thumb_layout] if BOARD_UNION else []):
+        pose = layout['keys'][kid]['pose']
+        for owner, owned in layout['owner']:
+            if owner == kid:
+                polygons += [Polygon(flat_to_local(pose, outer)) for outer, *_ in owned]
+    return unary_union([polygon.buffer(0) for polygon in polygons])
+
+
+def bare_row(kids):
+    """The pieces of board under a row of thumb keys, and the parts on them, without clearance."""
+    solids = []
+    for kid in kids:
+        solids.append(board_slab(kid, stiff_piece(kid), -BOARD_HALF, BOARD_HALF))
+        island = Polygon(BOARD_KEYS[kid]['island'])
+        solids.append(board_slab(kid, island.buffer(-0.5), -BOARD_HALF - PARTS_DEPTH, 0))
+    return m3.Manifold.batch_boolean(solids, m3.OpType.Add)
+
+
+def tilted_in(front, back, front_drop, back_drop, squeezed):
+    """How the upper row moves from its place if its front and back edges (y in U2's axes) go down by these drops,
+    and the row goes forward.
+    """
+    angle = np.arctan2(back_drop - front_drop, back - front)
+    turn = trimesh.transformations.rotation_matrix(-angle, [1, 0, 0], [0, front, 0])
+    shift = trimesh.transformations.translation_matrix([0, -squeezed, -front_drop])
+    frame = BOARD_KEYS['U2']['T']
+    return frame @ shift @ turn @ np.linalg.inv(frame)
+
+
+def tuck_moves(front_drop):
+    """The upper row's moves from its place on its way in, with its front edge at most front_drop below its place."""
+    front, (_, _, back) = Polygon(BOARD_KEYS['U2']['island']).bounds[1], thumb_back_edge()
+    moves = []
+    for drop, squeezed in TUCK_PATH:
+        front_now = front_drop * min(1.0, drop / TUCK_HOOK_DROP)
+        moves.append(tilted_in(front, back, front_now, drop, SQUEEZE * squeezed)[:3, :4])
+    return moves
+
+
+def rows_in_each_other():
+    """How much the upper row goes into the lower one on its way in, at most, by the best front drop (mm3)."""
+    upper, lower = bare_row(('U2', 'U3')), bare_row(('N', 'T2', 'T3'))
+    at_rest = (upper ^ lower).volume()
+    return min(
+        max((upper.transform(move) ^ lower).volume() - at_rest for move in tuck_moves(drop))
+        for drop in TUCK_FRONT_DROPS
+    )
+
+
+thumb_rows_overlap = rows_in_each_other()
+if thumb_rows_overlap > MAX_TUCK_OVERLAP:
+    sys.exit(
+        'the thumb board\'s upper row goes %.1f mm3 into its lower row on its way into the case: set'
+        ' layout.upper_thumb_tilt, upper_thumb_height, thumb_curve and thumb_spacing closer to their defaults'
+        % thumb_rows_overlap
+    )

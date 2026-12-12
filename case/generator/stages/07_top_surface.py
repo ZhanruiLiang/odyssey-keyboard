@@ -3,10 +3,12 @@
 Think of a thin flexible sheet laid over the case: some parts of it are held at a given height (the
 edges of the openings, the outline, the shelf, the palm rest), and the rest takes the smoothest
 shape in between. Finding that shape is called the "solve" here. A few small areas that need an
-exact shape are then set into the sheet, and the edges are rounded.
+exact shape are then set into the sheet, and the edges are rounded. Last, where a board below would
+come closer than SKIN_MIN to it, the top is raised.
 
-Takes:    the outline and the heights along it; the openings; the rim (06); the height rules shelf,
-          palm_height and plate_z; the lip segments.
+Takes:    the outline, the heights along it and the radii of the rounds (04); the openings; the rim
+          (06); the height rules shelf, palm_height and plate_z; the lip segments; the boards' parts
+          (all_part_samples, 03).
 Provides: top_spline                         the top before its edges are rounded: top_spline.ev(y, x)
           fine_x, fine_y, FINE_STEP          the fine grid: its axes and spacing
           EDGE_STEP                          spacing of the mesh points along the case's edges
@@ -14,14 +16,15 @@ Provides: top_spline                         the top before its edges are rounde
           top_z, in_outline_fine, outline_dist
                                              on that grid: finished top height; inside the outline?;
                                              distance to it
+          top_lift                           how far the top is raised over the boards, at any plan point
+                                             (None: nowhere)
           rim_z                              the rim heights, with the c6 rim evened out
           outline_x0, _y0, _x1, _y1          the outline's bounds
-          OUTER_ROUND, OPENING_ROUND         radii of the rounded outer edge and opening lips
           HAS_DISPLAY                        whether there is a display
           window_centre                      x and y of the middle of the display window
           window_wall_x                      x of the inner side wall beside it
           WINDOW_HALF_L, WINDOW_HALF_W       half the window's length and width
-          WINDOW_CHAMFER, WINDOW_TO_EDGE     its chamfer; its distance from the wall's rounded edge
+          WINDOW_CHAMFER, WINDOW_TO_EDGE     its chamfer; its distance from where the wall's top edge starts to round
           rim_lip_share                      how much of the round fits on the lip at each rim point
           The slope beside the B key, shared with stages 08 and 09:
           b_slope_deck, b_slope_top          the slope's surface; the top with the slope in it
@@ -39,13 +42,8 @@ Provides: top_spline                         the top before its edges are rounde
 
 from edgeband import roll
 from scipy.interpolate import CubicHermiteSpline, make_lsq_spline
-from scipy.ndimage import minimum_filter1d
-from shapely.ops import nearest_points, substring
-
-OPENING_ROUND = setting('RL', 1.5)  # radius of the rounded opening lips
-OUTER_ROUND = setting('RB', 2.5)  # radius of the rounded outer edge
-MAX_RIDGE_SINK = 0.4  # where the two rounds meet on a narrow strip, they may lower its ridge by this much
-
+from scipy.ndimage import distance_transform_edt, maximum_filter, minimum_filter1d
+from shapely.ops import substring
 
 # ---------------------------------------------------------------- small helpers
 def runs_of(mask):
@@ -88,23 +86,6 @@ def key_point(key_id, local_x, local_y):
     """World position of a point on a key's plate, given in the key's own axes."""
     return key_to_world(KEY[key_id], np.array([[local_x, local_y, 0.0]]))[0]
 
-
-# ---------------------------------------------------------------- do the rounds fit?
-def check_rounds():
-    """Stop if the two rounds don't fit on the narrowest strip between the openings and the outline."""
-    width = case_outline.exterior.distance(joined_opening)
-    across = np.linspace(0, width, 400)
-    sink = (roll(across, OUTER_ROUND) + roll(width - across, OPENING_ROUND)).min()
-    if sink > MAX_RIDGE_SINK:
-        at = nearest_points(joined_opening, case_outline.exterior)[0]
-        sys.exit(
-            'top_edge_round %g and opening_edge_round %g are too large together: the case is only %.1f mm'
-            ' wide beside the keys at x %.0f, y %.0f, so their sum should be at most that'
-            % (OUTER_ROUND, OPENING_ROUND, width, at.x, at.y)
-        )
-
-
-check_rounds()
 
 # ---------------------------------------------------------------- the rim along c6's inner side
 # The rim's height follows the keys one by one there, which would leave a dent beside c6r2. From
@@ -223,8 +204,9 @@ def display_setting(name, default):
 
 GLASS_CLEARANCE = display_setting('OLED_WC', 0.2)  # clearance around the glass
 WINDOW_CHAMFER = display_setting('OLED_CH', 0.4)  # 45 degree chamfer on the window's top edge
-# from the window to where the wall's top edge starts to round
-WINDOW_TO_EDGE = display_setting('OLED_WM', 10.1)
+# from the window to where the wall's top edge starts to round. The setting is from the wall's outer face:
+# rounded to a micrometre, so that the sum does not differ in the last digit.
+WINDOW_TO_EDGE = round(display_setting('OLED_WM', 12.6) - OUTER_ROUND, 6)
 WINDOW_HALF_L = 30.0 / 2 + GLASS_CLEARANCE  # the glass is 30.0 x 11.56
 WINDOW_HALF_W = 11.56 / 2 + GLASS_CLEARANCE
 window_half_y = WINDOW_HALF_L / np.hypot(1, SHELF_PLANE[2])  # half its length, seen from above
@@ -787,12 +769,21 @@ def slope_edge_offset(Q):
 
 def fit_landing_line():
     """x, as a function of y, of the line where the slope meets B's plate."""
-    beside_b = (
-        (rim_points[:, 0] > 44)
-        & (rim_points[:, 0] < 47)
-        & (rim_points[:, 1] > 11.2)
-        & (rim_points[:, 1] < 17)
-    )
+    # the rim points beside the back part of B's outer plate edge, where the rim runs straight along
+    # it: the ones nearest that edge (further forward the rim may bend away toward the thumb keys)
+    edge_start, edge_end = plate_corners('c5r3')[1:3]
+    length = np.linalg.norm(edge_end - edge_start)
+    along = (edge_end - edge_start) / length
+    outward = np.array([along[1], -along[0]])
+    offset = (rim_points[:, :2] - edge_start) @ outward
+    share = (rim_points[:, :2] - edge_start) @ along / length
+    near = (offset > 0) & (offset < 3) & (share > 0.611) & (share < 0.945)
+    beside_b = near & (offset < np.min(offset[near], initial=np.inf) + 0.15)
+    if np.count_nonzero(beside_b) < 2:
+        sys.exit(
+            'the rim beside the B key (c5r3) is not where the slope beside the upper thumb keys can'
+            ' meet it: set case.key_clearance or the thumb options in [layout] closer to the defaults'
+        )
     return np.polyfit(rim_points[beside_b, 1], rim_points[beside_b, 0], 1) + [
         0,
         setting('BSF', 0.3),
@@ -814,7 +805,7 @@ def slope_plane(Q):
 if slope_plane(u2_back_corner[None, :2])[1][0] < 0:
     sys.exit(
         'the upper thumb keys are too low beside the key well: raise layout.upper_thumb_height or'
-        ' upper_thumb_tilt'
+        ' upper_thumb_tilt, or lower roll_c5'
     )
 
 # ---- the flat behind the edge
@@ -1237,6 +1228,108 @@ in_outline_fine = shapely.contains_xy(case_outline, fine_xy[:, 0], fine_xy[:, 1]
     fine_grid_x.shape
 )
 
+# ---------------------------------------------------------------- over the boards
+# Outside the openings, the top keeps SKIN_MIN above every board, socket, bend and connector, as stage 13's fit
+# check measures them; inside, the floor does (stage 09). A ball of SKIN_MIN + PART_COVER around each of their
+# points stays under the top's grid points, and one grown by a grid square does, for the top in between. Where
+# it does not, the top is raised by the lift with the least bending that does it (a thin plate resting on the
+# shortfall, as stage 09's floor rests on its own), fading out with no kink TOP_LIFT_REACH away and at the outline.
+TOP_LIFT_REACH = setting('TOPLIFT', 10.0)
+board_points = all_part_samples()
+
+
+def part_top(reach):
+    """The height that the top keeps above to stay reach from the parts, on the fine grid (-1000: no part near
+    or not on the top)."""
+    row = np.clip(np.rint((board_points[:, 1] - fine_y[0]) / FINE_STEP), 0, len(fine_y) - 1).astype(int)
+    column = np.clip(np.rint((board_points[:, 0] - fine_x[0]) / FINE_STEP), 0, len(fine_x) - 1).astype(int)
+    highest = np.full(top_z.shape, -1e3)
+    np.maximum.at(highest, (row, column), board_points[:, 2])
+    # only the squares that a part may come near enough are measured exactly
+    spread = 2 * int(np.ceil(reach / FINE_STEP)) + 3
+    near = (maximum_filter(highest, size=spread) + reach > top_z) & in_outline_fine & (opening_dist > 0)
+    xy = np.c_[fine_grid_x[near], fine_grid_y[near]]
+    heights = np.full(len(xy), -1e3)
+    for k, found in enumerate(cKDTree(board_points[:, :2]).query_ball_point(xy, reach)):
+        if found:
+            p = board_points[found]
+            heights[k] = np.max(p[:, 2] + np.sqrt(np.maximum(reach**2 - ((p[:, :2] - xy[k]) ** 2).sum(1), 0.0)))
+    least = np.full(top_z.shape, -1e3)
+    least[near] = heights
+    return least
+
+
+def smoothest_top_lift(shortfall):
+    """The lift of the top with the least bending (the thin plate's, as the top's own solve) that is at least
+    shortfall at each grid square and never below 0, and is 0 with no slope from TOP_LIFT_REACH away from where
+    it is short and at the outline. The squares it rests on are found as stage 09's: the active set."""
+    window = (distance_transform_edt(shortfall <= 0) * FINE_STEP < TOP_LIFT_REACH) & in_outline_fine
+    rows, columns = np.nonzero(window)
+    # the bends are summed over a box two squares wider than the window; the lift is 0 outside the window,
+    # so the bends across its edge keep both the lift and its slope at 0 there
+    first_row, first_column = rows.min() - 2, columns.min() - 2
+    box = np.arange((rows.max() + 3 - first_row) * (columns.max() + 3 - first_column)).reshape(
+        rows.max() + 3 - first_row, columns.max() + 3 - first_column
+    )
+    unknown = box[rows - first_row, columns - first_column]
+    bending = sparse.vstack([second_difference_x(box), second_difference_y(box), twist_difference(box)])
+    bending = bending.tocsc()[:, unknown]
+    matrix = (bending.T @ bending).tocsr()
+    need = np.maximum(shortfall[window], 0.0)
+    lift = np.zeros(len(need))
+    held = shortfall[window] > 0
+    pull = np.zeros(len(need))
+    weight = matrix.diagonal()
+    for _ in range(60):
+        loose = ~held
+        lift[held] = need[held]
+        lift[loose] = spsolve(matrix[loose][:, loose].tocsc(), -matrix[loose][:, held] @ need[held])
+        pull[:] = 0.0
+        pull[held] = (matrix @ lift)[held]  # > 0: the square holds the lift up
+        now_held = pull + weight * (need - lift) > 1e-9
+        if (now_held == held).all():
+            break
+        held = now_held
+    # the set may stop changing only near the end: no square may be left short
+    for _ in range(20):
+        short = ~held & (lift < need - 1e-9)
+        if not short.any():
+            break
+        held |= short
+        loose = ~held
+        lift[held] = need[held]
+        lift[loose] = spsolve(matrix[loose][:, loose].tocsc(), -matrix[loose][:, held] @ need[held])
+    grid_lift = np.zeros(top_z.shape)
+    grid_lift[window] = lift
+    return grid_lift
+
+
+top_lift = None  # the lift at any plan point, for stage 08
+top_short_by = part_top(SKIN_MIN + PART_COVER) - top_z
+# More than the top's thickness short, and the board stands up through the top there: no thin spot to mend.
+if top_short_by.max() > setting('SKIN', 3.0):
+    worst = np.unravel_index(np.argmax(top_short_by), top_short_by.shape)
+    worst_xy = np.array([fine_grid_x[worst], fine_grid_y[worst]])
+    worst_key = min(KEYS, key=lambda key: np.linalg.norm(key['M'][:2, 3] - worst_xy))['id']
+    sys.exit(
+        'the board under %s comes up through the case\'s top beside it, %.1f mm more than case.skin_min allows'
+        ' (settings that move it: %s)' % (worst_key, top_short_by.max(), part_movers([worst_key]))
+    )
+if top_short_by.max() > 0:
+    top_shortfall = part_top(SKIN_MIN + PART_COVER + FINE_STEP) - top_z
+    lift_grid = smoothest_top_lift(top_shortfall)
+    top_z = top_z + lift_grid
+    lift_spline = RectBivariateSpline(fine_y, fine_x, lift_grid, kx=3, ky=3)
+
+    def top_lift(yx):
+        """The lift at plan points given as (y, x), smooth between the grid points."""
+        return lift_spline.ev(yx[:, 0], yx[:, 1])
+
+    print(
+        'the top is raised over the boards at %d points (%d short), by up to %.2f mm'
+        % ((lift_grid > 1e-6).sum(), (top_shortfall > 0).sum(), lift_grid.max())
+    )
+
 # ---------------------------------------------------------------- is there room for the display window?
 def off_shelf(column_x):
     """How far the top is from the shelf's plane, along y at the column of the fine grid nearest to x."""
@@ -1277,8 +1370,11 @@ if HAS_DISPLAY and not window_fits(WINDOW_TO_EDGE):
     if not fitting:
         fix = 'display_window must be false'
     elif WINDOW_TO_EDGE < fitting[0]:
-        fix = 'it must be at least %.1f' % fitting[0]
+        fix = 'it must be at least %.1f' % (fitting[0] + OUTER_ROUND)
     else:
-        fix = 'it must be at most %.1f' % fitting[-1]
-    sys.exit('display_wall_margin = %g: no room for the display window there; %s' % (WINDOW_TO_EDGE, fix))
+        fix = 'it must be at most %.1f' % (fitting[-1] + OUTER_ROUND)
+    sys.exit(
+        'case.display_wall_margin is %g: no room for the display window there; %s'
+        % (WINDOW_TO_EDGE + OUTER_ROUND, fix)
+    )
 window_centre = window_middle(WINDOW_TO_EDGE)

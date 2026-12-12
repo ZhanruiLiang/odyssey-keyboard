@@ -29,6 +29,12 @@ Takes:    the column openings (01), the keys, the left boards' pieces (02).
 Provides: STEPS, step_walls             the steps; their walls behind the number row
           section_geometry, step_profile (from step_profile.py), step_samples, zone_end,
           running_envelope              for stage 09
+          all_part_samples              points on the boards, sockets, bends and connectors, for stages
+                                        07 and 09
+          FLEX_CLEARANCE, BEND_REACH, grown_board, contacts, bend_hull
+                                        the boards' clearance and bends, for stage 11
+          connectors, connector_room    the connectors; the room for one (stage 11 makes them)
+          part_movers                   the settings that move the parts of some keys up or down
           MIN_STEP_HEIGHT, STEP_ROUND, STATION_SPACING, FACE_MOVE_SPREAD, MERGE_DISTANCE,
           STEP_CAP_GAP, STEP_EPSILON, LIMIT_SMOOTHING
                                         dimensions, see below
@@ -43,6 +49,8 @@ Provides: STEPS, step_walls             the steps; their walls behind the number
           number_row_x0, number_row_x1  where it starts and ends
           past_c1_x                     x just past column c1
 """
+
+from collections import namedtuple
 
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.optimize import linprog
@@ -68,6 +76,7 @@ GRID_ALLOWANCE = setting('STEPM', setting('RES', 0.3) * np.sqrt(2))
 BOARD_COVER = SKIN_MIN + SKIN_BOARD_GAP + GRID_ALLOWANCE
 # the band covers the board with at least this much of that allowance: its line bends into the well's
 BAND_COVER = min(setting('STEPBCOV', 0.08), GRID_ALLOWANCE)
+PART_COVER = setting('STEPPCOV', 0.05)  # more than SKIN_MIN over the parts, for the floor's mesh
 WINDOW = max(int(round(LIMIT_SMOOTHING / STATION_SPACING)), 1)  # LIMIT_SMOOTHING as a number of stations
 NO_LIMIT = 9.0  # mm; stands for "unlimited"
 
@@ -94,8 +103,10 @@ def step_samples(S, i):
         spacing = np.clip(lam * setting('STEPFZ', 0.7), 0.025, STATION_SPACING) / lam
         margin = max(0.3 * spacing, 1.2 * MERGE_DISTANCE / lam)
         high_z, low_z = top_z - (top_end - st) / lam, top_z - (foot_start - st) / lam
-        first, last = np.ceil((low_z + margin) / spacing), np.floor((high_z - margin) / spacing)
-        z = np.arange(first, last + 1) * spacing
+        # rows counted from the key lift, so lifted keys get the same rows, only higher
+        first = np.ceil((low_z - KEY_LIFT + margin) / spacing)
+        last = np.floor((high_z - KEY_LIFT - margin) / spacing)
+        z = np.arange(first, last + 1) * spacing + KEY_LIFT
         return list(st + lam * (top_z - z))
 
     start = S['s0'][i]
@@ -332,6 +343,161 @@ def board_samples(keys):
     return solid_samples(boards + sockets, 0.02)
 
 
+def part_samples(keys):
+    """The boards and sockets of some keys, of the left and right boards together, as the fit check of
+    stage 13 measures them.
+    """
+    boards, sockets = [], []
+    for key in keys:
+        i = key['id']
+        boards.append(board_slab(i, piece_to_local(i, flat_pieces[i]), -BOARD_HALF, BOARD_HALF))
+        island = Polygon(BOARD_KEYS[i]['island']).buffer(-0.3)
+        sockets.append(board_slab(i, island, -BOARD_HALF - 1.85, -BOARD_HALF))
+    return solid_samples(boards + sockets, 0.02)
+
+
+# The boards' bends, as stage 11 makes room for them and stage 13 measures them
+FLEX_CLEARANCE = setting('FX_M', 0.5)  # clearance around the boards
+BEND_REACH = setting('FX_JB', 2.5)  # a bend covers this much of both pieces
+
+
+def grown_board(kid, piece):
+    """A flat piece of a key's board, with clearance around it."""
+    region = piece_to_local(kid, piece).buffer(FLEX_CLEARANCE, join_style=2)
+    return board_slab(kid, region, -BOARD_HALF - FLEX_CLEARANCE, BOARD_HALF + FLEX_CLEARANCE)
+
+
+def contacts(a, b):
+    """Where the pieces of two keys meet on the flat board."""
+    regions = []
+    same_board = BOARD_KEYS[a]['board'] == BOARD_KEYS[b]['board']
+    if same_board and flat_pieces[a].distance(flat_pieces[b]) <= 0.05:
+        overlap = flat_pieces[a].buffer(0.05).intersection(flat_pieces[b].buffer(0.05))
+        regions = [q for q in polygons_of(overlap) if q.area >= 0.05]
+    return regions
+
+
+def bend_hull(a, b, contact, grown=True):
+    """The hull of the two pieces' ends where they meet. grown: with their clearance, the room for the
+    bend (stage 11); else the bend itself, which the floor and the skin keep SKIN_MIN above, as they
+    do for the pieces themselves (stages 09 and 13).
+    """
+    near = contact.buffer(BEND_REACH)
+    ends = []
+    for kid in (a, b):
+        piece = flat_pieces[kid].intersection(near)
+        exact = board_slab(kid, piece_to_local(kid, piece), -BOARD_HALF, BOARD_HALF)
+        ends.append(grown_board(kid, piece) if grown else exact)
+    return m3.Manifold.batch_boolean(ends, m3.OpType.Add).hull()
+
+
+# ---------------------------------------------------------------- connectors
+# HDGC cable connectors, 16 and 10 pins: width, depth, height; the solder joints above the board
+FFC_SOCKET_16PIN_WIDTH = setting('HDGC_W16', 18.0)
+FFC_SOCKET_10PIN_WIDTH = setting('HDGC_W10', 12.0)
+FFC_SOCKET_DEPTH = setting('HDGC_D', 2.85)
+FFC_SOCKET_HEIGHT = setting('HDGC_H', 4.54)
+SOLDER_STUB = setting('THT_STUB', 1.2)
+# the flat cables' widths
+CABLE_16PIN_WIDTH = setting('FFC_W16', 17.0)
+CABLE_10PIN_WIDTH = setting('FFC_W10', 11.0)
+KEEP_J2_ROOM = setting('J2_ON', 1.0) > 0  # keep room for the pin headers J2 with plugs on them
+# On the underside of the boards. Positions are in the key's local coordinates. ffc_w is the width
+# of the flat cable, or 0 for a pin header.
+Connector = namedtuple('Connector', 'name kid x y width depth height ffc_w')
+
+
+def list_connectors():
+    strip, zone = well_layout['strip'], thumb_layout['zone']
+    connectors = [
+        Connector(
+            'well J1 HDGC 16P',
+            'c3r4',
+            4.62,
+            -27.8,
+            FFC_SOCKET_16PIN_WIDTH,
+            FFC_SOCKET_DEPTH,
+            FFC_SOCKET_HEIGHT,
+            CABLE_16PIN_WIDTH,
+        )
+    ]
+    if KEEP_J2_ROOM:
+        x, y = strip['x0'] + strip['s4'] * (0.3 + 10.2), strip['yn'] - 3.9
+        connectors.append(Connector('well J2 2x8 header', 'c3r4', x, y, 20.4, 5.1, 12.0, 0))
+    x, y = zone['molex'][:2]
+    connectors.append(
+        Connector(
+            'thumb J1 HDGC 10P',
+            'U2',
+            x,
+            y,
+            FFC_SOCKET_10PIN_WIDTH,
+            FFC_SOCKET_DEPTH,
+            FFC_SOCKET_HEIGHT,
+            CABLE_10PIN_WIDTH,
+        )
+    )
+    if KEEP_J2_ROOM:
+        x, y = zone['header'][:2]
+        connectors.append(Connector('thumb J2 2x5 header', 'U2', x, y, *zone['header_box'][:3], 0))
+    return connectors
+
+
+def connector_room(c):
+    """Room for a connector below the board, and for the solder on its pins above."""
+    body_bottom = -BOARD_HALF - c.height - FLEX_CLEARANCE
+    width, depth = c.width + 2 * FLEX_CLEARANCE, c.depth + 2 * FLEX_CLEARANCE
+    stubs_top = BOARD_HALF + SOLDER_STUB + FLEX_CLEARANCE
+    return board_box(c.kid, c.x, c.y, width, depth, body_bottom, -BOARD_HALF + 0.01) + board_box(
+        c.kid, c.x, c.y, c.width - 1.0, 2.6, BOARD_HALF - 0.01, stubs_top
+    )
+
+
+connectors = list_connectors()
+
+
+def all_part_samples():
+    """Points on every key's board and socket, on every bend and on every connector's room: what the top
+    (stage 07) and the floor (stage 09) keep SKIN_MIN above.
+    """
+    ids = list(flat_pieces)
+    bends = [
+        bend_hull(a, b, contact, grown=False)
+        for i, a in enumerate(ids)
+        for b in ids[i + 1 :]
+        for contact in contacts(a, b)
+    ]
+    # rooms of their own: measuring the shared ones here would change how later stages join them
+    rooms = [connector_room(c) for c in connectors]
+    return np.vstack([part_samples([dict(id=kid) for kid in ids]), solid_samples(bends + rooms, 0.02)])
+
+
+# the [layout] options that move a key's part of the board, by column (as case/source/layout/row5.py); the
+# thumb keys' own
+PART_MOVERS = {
+    'c0': 'curl_c0_c1, pinky_stagger',
+    'c1': 'curl_c0_c1, pinky_stagger',
+    'c2': 'curl_c2_c3',
+    'c3': 'curl_c2_c3',
+    'c4': 'curl_c4, roll_c4',
+    'c5': 'curl_c5, roll_c5, curl_c4, roll_c4',
+    'c6': 'curl_c5, roll_c5, c6_counter_roll',
+}
+THUMB_MOVERS = 'upper_thumb_height, upper_thumb_tilt, thumb_distance'
+
+
+def part_movers(kids):
+    """The settings that move parts of these keys up or down against the visible top."""
+    movers = ['case.skin_min']
+    for kid in kids:
+        movers += [
+            'layout.' + name
+            for name in PART_MOVERS.get(kid[:2], THUMB_MOVERS).split(', ')
+            if 'layout.' + name not in movers
+        ]
+    return ', '.join(movers)
+
+
 def cap_samples(key, spacing=0.2):
     """Points on the sides of the space of a key's cap."""
     half_y = (19 * key['u'] - 1) / 2
@@ -389,6 +555,7 @@ def collect_obstacles(S, high, low):
     station, s, z = in_sections(S, tree, spaces)
     return dict(
         board=in_sections(S, tree, board_samples(high.keys)),
+        parts=in_sections(S, tree, part_samples(high.keys)),
         caps=in_sections(S, tree, caps),
         holes=in_sections(S, tree, holes),
         # the space for a switch isn't cut beyond the key's own plate
@@ -517,6 +684,60 @@ def straighten_band(S):
         S['pull'], S['btilt'], S['bneed'] = pull, tilt, float(np.max(board_need))
 
 
+def face_least(S, obstacles):
+    """At each station, the least s of the face's top that keeps SKIN_MIN (and PART_COVER) over the high column's
+    parts, as the face now leans (-inf: no part near)."""
+    lean = S['lam0']
+    top_z, foot_z = section_geometry(S['zH0'], S['gH'], S['zLw'], S['gL'], S['w'], S['st'], S['lam'])[:2]
+    station, s, z = obstacles['parts']
+    above_foot = z > foot_z[station] - SKIN_MIN
+    station, s, z = station[above_foot], s[above_foot], z[above_foot]
+    least = np.full(len(S['st']), -np.inf)
+    np.maximum.at(least, station, s + lean * (z - top_z[station]) + (SKIN_MIN + PART_COVER) * np.sqrt(1 + lean**2))
+    return least
+
+
+def cover_parts(S, obstacles, refuse=True):
+    """Move the face out where it would leave less than SKIN_MIN over the high column's parts, as far as
+    the low column's keycaps allow. The smoothing along the step and the band's blend may take the face
+    back past where the parts need it; this is the least the face may stand at. refuse: stop if the keycaps
+    leave the skin too thin (not once the band is lowered under the case's top, which then covers it).
+    """
+    raised = np.zeros(len(S['st']), bool)
+    for _ in range(2):
+        least = running_envelope(or_unlimited(face_least(S, obstacles), -NO_LIMIT), WINDOW, 'max')
+        in_use = S['ok'] & (S['dz'] >= 0.5 * MIN_STEP_HEIGHT)
+        # stations added behind the opening (stage 09 covers again) have no keycap limit
+        up = or_unlimited(S['up_raw'], NO_LIMIT)
+        st = np.where(in_use, np.maximum(S['st'], np.minimum(least, up)), S['st'])
+        raised |= st > S['st']
+        S['st'] = st
+    if raised.any():
+        print('step %d>%d: face moved out over the parts at %d stations' % (S['hi'], S['lo'], raised.sum()))
+    # Where the low column's keycaps keep the face from going out far enough, the skin over the parts is thin:
+    # each part's distance to its station's face, from its top down to its foot, in the step's section.
+    top_z, foot_z = section_geometry(S['zH0'], S['gH'], S['zLw'], S['gL'], S['w'], S['st'], S['lam'])[:2]
+    station, s, z = obstacles['parts']
+    kept = in_use[station] & (z > foot_z[station] - SKIN_MIN)
+    station, s, z = station[kept], s[kept], z[kept]
+    top = np.c_[S['st'][station], top_z[station]]
+    foot = np.c_[S['st'][station] + S['lam'][station] * (top_z[station] - foot_z[station]), foot_z[station]]
+    along = foot - top
+    share = np.clip(((np.c_[s, z] - top) * along).sum(1) / np.maximum((along**2).sum(1), 1e-12), 0.0, 1.0)
+    to_face = np.linalg.norm(np.c_[s, z] - (top + share[:, None] * along), axis=1)
+    beyond = s > S['st'][station] - S['lam'][station] * (z - top_z[station])  # through the face
+    thin_by = np.concatenate([[-np.inf], SKIN_MIN - np.where(beyond, -to_face, to_face)])
+    if refuse and thin_by.max() > 0:
+        hi, lo = 'c%d' % S['hi'], 'c%d' % S['lo']
+        movers = sorted(set(PART_MOVERS[hi].split(', ') + PART_MOVERS[lo].split(', ')))
+        sys.exit(
+            'the step from %s down to %s leaves the skin over %s\'s board %.2f mm thinner than case.skin_min, as'
+            ' %s\'s keycaps keep the step\'s face from going out: set a lower case.keycap_height or'
+            ' case.skin_min, or layout.%s closer to their defaults'
+            % (hi, lo, hi, thin_by.max(), lo, ', '.join(movers))
+        )
+
+
 # ---------------------------------------------------------------- the back end
 def extend_back_end(S, low):
     """Extend a step straight back, through the back wall of the opening.
@@ -621,6 +842,7 @@ def make_step(column):
         S['shl'] = hole_edge + HOLE_CLEARANCE
         place_face(S, obstacles)
         straighten_band(S)
+        cover_parts(S, obstacles)
         S['valid'] = S['ok'] & (S['dz'] >= 0.5 * MIN_STEP_HEIGHT)
         extend_back_end(S, low)
     return S

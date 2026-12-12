@@ -12,6 +12,9 @@ Provides: case_outline                       the outline
           sharp_outline                      the same with sharp corners
           pinky_side_x, palm_front_y         x of the pinky side; y of the front
           WELL_WALL                          least material kept around the openings
+          OUTER_ROUND, OPENING_ROUND         radii of the rounded outer edge and opening lips
+          least_wall                         least case kept beside the openings: WELL_WALL, or more
+                                             where both rounds need more
           back_pinky_y                       y of the sharp back pinky corner
           thumb_back_y                       y of the thumbs' back outer corner
           thumb_side_dir, thumb_side_normal  direction of the thumbs' outer edge (toward the back);
@@ -20,12 +23,15 @@ Provides: case_outline                       the outline
                                              vector
 """
 
+from edgeband import roll
+
 BACK_CORNER_R = setting('CORNER', 20)  # radius of the two back corners
 FRONT_PINKY_R = setting('RFL', 25.0)  # radius of the front pinky corner
 FRONT_INNER_R = setting('RFR', 1.25 * FRONT_PINKY_R)  # radius of the front inner corner
 BACK_BEND_R = setting('RBEND', 100.0)  # radius of the bend in the back
 # where the corner beside the thumbs starts to curve, from the corner's tip
 THUMB_BEND_TANGENT = setting('BENDT', 12.0)
+INNER_STRAIGHT = 1.0  # least straight piece of the inner side, between its rounded corners
 CONTROLLER_MARGIN = setting('BPM', 3.0)  # least distance from the controller to the outline
 MIN_BACK_STRIP = setting('BACKM', 9.0)  # least distance from a cap to the back
 THINNEST_BACK_KEY = SETTINGS.get('BACKKEY', 'c3r0')  # the key with exactly that distance, on the inner line ...
@@ -34,6 +40,9 @@ ARC_SAMPLING = 0.5
 PINKY_MARGIN = setting('WALL', 11)  # from the keys' opening to the pinky side ...
 THUMB_MARGIN = setting('THOFF', 10)  # ... and to the slanted inner side
 WELL_WALL = setting('HWALL', 2.5)  # least material kept around the openings
+OPENING_ROUND = setting('RL', 1.5)  # radius of the rounded opening lips
+OUTER_ROUND = setting('RB', 2.5)  # radius of the rounded outer edge
+MAX_RIDGE_SINK = 0.4  # where the two rounds meet on a narrow strip, they may lower its ridge by this much
 
 for option, value, least in (
     ('pinky_margin', PINKY_MARGIN, WELL_WALL),
@@ -46,6 +55,27 @@ for option, value, least in (
 
 
 # ---------------------------------------------------------------- helpers
+def rounds_width():
+    """The narrowest strip between an opening and the outline that holds both rounds."""
+
+    def ridge_sink(width):
+        across = np.linspace(0, width, 400)
+        return (roll(across, OUTER_ROUND) + roll(width - across, OPENING_ROUND)).min()
+
+    low, high = 0.0, OUTER_ROUND + OPENING_ROUND
+    for _ in range(40):
+        middle = 0.5 * (low + high)
+        if ridge_sink(middle) > MAX_RIDGE_SINK:
+            low = middle
+        else:
+            high = middle
+    return high
+
+
+# The case beside the openings keeps the least material, or the width both rounds need if that is more.
+least_wall = max(WELL_WALL, rounds_width())
+
+
 def points_around(poly, step):
     """Evenly spaced points along a polygon's boundary."""
     line = poly.exterior
@@ -59,19 +89,25 @@ def unit(v):
 
 
 def smallest_passing(passes, start, step, limit, bisections, failure):
-    """The smallest value, from start up, that passes a test. All larger values must pass it too."""
+    """The smallest value, from start up, that passes a test. All larger values must pass it too. Past the limit:
+    stop with the failure message, or None without one.
+    """
     low = high = start
-    while not passes(high):
+    while high <= limit and not passes(high):
         low, high = high, high + step
-        if high > limit:
+    if high > limit:
+        if failure:
             sys.exit(failure)
-    for _ in range(bisections):
-        middle = 0.5 * (low + high)
-        if passes(middle):
-            high = middle
-        else:
-            low = middle
-    return high
+        result = None
+    else:
+        for _ in range(bisections):
+            middle = 0.5 * (low + high)
+            if passes(middle):
+                high = middle
+            else:
+                low = middle
+        result = high
+    return result
 
 
 # ---------------------------------------------------------------- rounded corners
@@ -119,7 +155,7 @@ def blend_corner(vertex, to_prev, to_next, tangent):
 SHORT_SIDE = {
     -3: ('back', 'a smaller corner_radius or back_margin'),
     -2: ('back', 'a smaller corner_radius or back_margin'),
-    -1: ('inner side', 'a smaller corner_radius or a larger thumb_margin'),
+    -1: ('inner side', 'a larger thumb_margin or back_margin'),
     0: ('thumb side', 'a smaller palm_corner_radius or a larger palm_length'),
     1: ('front', 'a smaller palm_corner_radius'),
     2: ('pinky side', 'a smaller corner_radius or palm_corner_radius'),
@@ -132,9 +168,9 @@ def edge_directions(vertices, i):
     return unit(vertices[i - 1] - vertex), unit(following - vertex)
 
 
-def round_corners(vertices, radii, blended):
+def round_corners(vertices, radii, blended, strict=True):
     """Round the corners of a polygon, with arcs of these radii. The corner `blended` gets the gentle
-    curve instead.
+    curve instead. A side too short for its corners stops the build, or gives None when not strict.
     """
     vertices = np.asarray(vertices, float)
     n = len(vertices)
@@ -150,16 +186,18 @@ def round_corners(vertices, radii, blended):
             corner, tangent = arc_corner(vertex, to_prev, to_next, radii[i])
         points += list(corner)
         tangents.append(tangent)
+    fits = True
     for i in range(n):
         edge_length = np.linalg.norm(vertices[(i + 1) % n] - vertices[i])
         taken = tangents[i] + tangents[(i + 1) % n]
-        if taken > edge_length - 1e-6:
+        if taken > edge_length - 1e-6 and strict:
             side, remedy = SHORT_SIDE[i - blended]
             sys.exit(
                 "the case's %s is %.1f mm long, but its rounded corners take %.1f mm: use %s"
                 % (side, edge_length, taken, remedy)
             )
-    return orient(Polygon(points), 1.0)
+        fits = fits and taken <= edge_length - 1e-6
+    return orient(Polygon(points), 1.0) if fits else None
 
 
 # ---------------------------------------------------------------- sides and front
@@ -177,7 +215,12 @@ def thumb_outer_edge():
     return ends[np.argmax(ends[:, 1])], ends[np.argmin(ends[:, 1])]
 
 
-pinky_side_x = main_opening.bounds[0] - PINKY_MARGIN
+pinky_side_x = main_opening.bounds[0] - max(PINKY_MARGIN, least_wall)
+if PINKY_MARGIN < least_wall:
+    print(
+        'top_edge_round = %g and opening_edge_round = %g need %.1f mm of case beside the keys: the pinky side is'
+        ' made that far out instead of pinky_margin = %g' % (OUTER_ROUND, OPENING_ROUND, least_wall, PINKY_MARGIN)
+    )
 thumb_back, thumb_front = thumb_outer_edge()
 thumb_side_dir = unit(thumb_back - thumb_front)
 thumb_side_normal = np.array([thumb_side_dir[1], -thumb_side_dir[0]])
@@ -191,6 +234,18 @@ def thumb_side_x(y):
 
 thumb_back_y = thumb_back[1] + setting('BEND', 0.0)
 shelf_side_x = main_opening.bounds[2] + setting('SHELFW', 40.61)
+# The thumb board reaches out past the thumbs' openings: the inner side keeps the outer wall and the board's
+# clearance beside it, farther out than the shelf and the thumbs if it must.
+board_side_x = FLEX_CLEARANCE + setting('WALLT', 3.0) + max(
+    mesh_from_solid(board_slab(kid, piece_to_local(kid, flat_pieces[kid]), -BOARD_HALF, BOARD_HALF)).vertices[:, 0].max()
+    for kid in THUMB_IDS
+)
+if board_side_x > max(shelf_side_x, thumb_side_x(thumb_back_y)):
+    print(
+        'the thumb board reaches into the outer wall beside the display shelf: the inner side is moved out %.1f mm'
+        % (board_side_x - max(shelf_side_x, thumb_side_x(thumb_back_y)))
+    )
+    shelf_side_x = board_side_x
 if thumb_side_x(thumb_back_y) >= shelf_side_x:
     # the thumbs reach farther out than the shelf
     inner_side_x, bend_y = (thumb_side_x(thumb_back_y), thumb_back_y)
@@ -240,36 +295,52 @@ def is_thinnest_at_back_key(slope):
 
 def clears_controller(outline):
     return (
-        outline.contains(controller_box)
+        outline is not None
+        and outline.contains(controller_box)
         and outline.exterior.distance(controller_box) >= CONTROLLER_MARGIN
     )
 
 
-def single_line_outline(slope, radius=BACK_CORNER_R):
+def inner_corner_radius(corner, slope, radius):
+    """The radius of the inner back corner: the given one, or less if the inner side is too short for it beside the
+    curve of the thumb bend. A straight piece of at least INNER_STRAIGHT is left between them.
+    """
+    room = corner[1] - bend_y - THUMB_BEND_TANGENT - INNER_STRAIGHT
+    angle = np.arccos(np.clip(unit([-1.0, -slope]) @ np.array([0.0, -1.0]), -1, 1))
+    return float(min(radius, room * np.tan(angle / 2))) if room > 0 else radius
+
+
+def single_line_outline(slope, radius=None):
+    radius = inner_back_r if radius is None else radius
     offset = back_offset(slope)
     back_corners = [
         (pinky_side_x, slope * pinky_side_x + offset),
         (inner_side_x, slope * inner_side_x + offset),
     ]
-    radii = [radius, radius, None, FRONT_INNER_R, FRONT_PINKY_R]
-    return round_corners(back_corners + FRONT_CORNERS, radii, blended=2)
+    radii = [radius, inner_corner_radius(back_corners[1], slope, radius), None, FRONT_INNER_R, FRONT_PINKY_R]
+    # a trial outline: a side too short for its corners only rules out this slope, as one too near the controller does
+    return round_corners(back_corners + FRONT_CORNERS, radii, blended=2, strict=False)
 
 
 slopes = np.arange(-0.6, 0.6, 1e-4)
 slopes = slopes[[is_thinnest_at_back_key(slope) for slope in slopes]]
 if not len(slopes):
     sys.exit('no straight back line has its thinnest strip at %s' % THINNEST_BACK_KEY)
+# The inner back corner: corner_radius, or the largest radius that leaves the controller room when it doesn't.
+inner_back_r = BACK_CORNER_R
 if not clears_controller(single_line_outline(slopes.max())):
     fitting = [
         radius
         for radius in np.arange(1, BACK_CORNER_R, 0.5)
         if clears_controller(single_line_outline(slopes.max(), radius))
     ]
-    if fitting:
-        problem = 'corner_radius = %g is too large: it can be at most %g' % (BACK_CORNER_R, max(fitting))
-    else:
-        problem = 'back_margin = %g is too small' % MIN_BACK_STRIP
-    sys.exit(problem + '. The controller has no room in the back corner.')
+    if not fitting:
+        sys.exit('back_margin = %g is too small. The controller has no room in the back corner.' % MIN_BACK_STRIP)
+    inner_back_r = float(max(fitting))
+    print(
+        'corner_radius = %g leaves the controller no room in the back corner: the inner back corner is made %g'
+        ' instead' % (BACK_CORNER_R, inner_back_r)
+    )
 # more slope, if the controller needs it
 inner_slope = smallest_passing(
     lambda slope: clears_controller(single_line_outline(slope)),
@@ -293,6 +364,20 @@ pinky_slope = max(
 max_turn = np.radians(setting('BTURN', 16.0))
 pinky_slope = min(pinky_slope, np.tan(np.arctan(inner_slope) + max_turn))
 
+# Keys turned on their columns reach behind the middles of their caps, which back_margin is measured from: the inner
+# line is raised, when it must be, to keep the wall behind their openings. Raising the pinky line moves the bend
+# toward the pinky side, so the inner line keeps it behind every key the pinky line is fitted to.
+opening_points = np.asarray(joined_opening.exterior.coords)
+opening_points = opening_points[opening_points[:, 0] > pinky_start[0] + 1]
+wall_offset = float(max(opening_points[:, 1] - inner_slope * opening_points[:, 0]))
+wall_offset += least_wall * np.hypot(1, inner_slope)
+if wall_offset > inner_offset:
+    print(
+        'back_margin = %g leaves less than %.1f mm of case behind the keys: the back is moved out %.1f mm more'
+        % (MIN_BACK_STRIP, least_wall, wall_offset - inner_offset)
+    )
+    inner_offset = wall_offset
+
 
 def hexagon_corners(lift):
     """The corners of the hexagon, with the pinky line raised by `lift`."""
@@ -305,9 +390,11 @@ def hexagon_corners(lift):
     ] + FRONT_CORNERS
 
 
-def hexagon_outline(lift):
-    radii = [BACK_CORNER_R, BACK_BEND_R, BACK_CORNER_R, None, FRONT_INNER_R, FRONT_PINKY_R]
-    return round_corners(hexagon_corners(lift), radii, blended=3)
+def hexagon_outline(lift, pinky_radius=BACK_CORNER_R, strict=True):
+    corners = hexagon_corners(lift)
+    inner_radius = inner_corner_radius(corners[2], inner_slope, inner_back_r)
+    radii = [pinky_radius, BACK_BEND_R, inner_radius, None, FRONT_INNER_R, FRONT_PINKY_R]
+    return round_corners(corners, radii, blended=3, strict=strict)
 
 
 def strip_to_outline(outline, i):
@@ -325,30 +412,112 @@ def keeps_strips(outline):
     return min(strip_to_outline(outline, i) for i in NUMBER_ROW_IDS) >= MIN_BACK_STRIP - 1e-3
 
 
-lift = smallest_passing(
-    lambda lift: keeps_strips(hexagon_outline(lift)),
-    start=0.0,
-    step=0.25,
-    limit=50,
-    bisections=30,
-    failure='back_margin = %g: no back of the case keeps this distance from every key' % MIN_BACK_STRIP,
-)
+def back_lift(pinky_radius):
+    """How far the pinky line must be raised to keep MIN_BACK_STRIP behind every number-row cap."""
+    return smallest_passing(
+        lambda lift: keeps_strips(hexagon_outline(lift, pinky_radius)),
+        start=0.0,
+        step=0.25,
+        limit=50,
+        bisections=30,
+        failure='back_margin = %g: no back of the case keeps this distance from every key' % MIN_BACK_STRIP,
+    )
+
+
+def keeps_well_wall(outline):
+    return (
+        outline is not None
+        and outline.contains(joined_opening)
+        and outline.exterior.distance(joined_opening) >= least_wall - 1e-6
+    )
+
+
+# The back pinky corner is rounded across the corner of the pinky column's opening. A large corner_radius
+# with a small pinky_margin would cut into the wall around it: the corner is then made just small enough
+# to keep that wall, if one is.
+pinky_corner_r = BACK_CORNER_R
+lift = back_lift(pinky_corner_r)
+if not keeps_well_wall(hexagon_outline(lift, pinky_corner_r)) and keeps_well_wall(
+    hexagon_outline(back_lift(1.0), 1.0)
+):
+    low, high = 1.0, BACK_CORNER_R
+    for _ in range(20):
+        middle = 0.5 * (low + high)
+        if keeps_well_wall(hexagon_outline(back_lift(middle), middle)):
+            low = middle
+        else:
+            high = middle
+    pinky_corner_r = low
+    lift = back_lift(pinky_corner_r)
+    print(
+        'corner_radius = %g leaves less than %.1f mm of case beside the pinky keys with pinky_margin = %g:'
+        ' the back pinky corner is made %.1f instead' % (BACK_CORNER_R, least_wall, PINKY_MARGIN, pinky_corner_r)
+    )
+
+
+# Keys turned on their columns reach behind the middles of their caps, which back_margin is measured from: the
+# pinky line is then raised until the wall behind them is kept. Raising it shortens it, so the back pinky corner
+# is made smaller when it no longer fits.
+def wall_lift(radius):
+    """The least lift of the pinky line that keeps the wall beside the keys with this back pinky corner, or None."""
+    start = back_lift(radius)
+    return smallest_passing(
+        lambda raised: keeps_well_wall(hexagon_outline(raised, radius, strict=False)),
+        start=start,
+        step=0.25,
+        limit=start + 20,
+        bisections=30,
+        failure=None,
+    )
+
+
+if not keeps_well_wall(hexagon_outline(lift, pinky_corner_r)):
+    strip_lift = lift
+    if wall_lift(pinky_corner_r) is None:
+        if wall_lift(1.0) is None:
+            sys.exit(
+                'back_margin = %g, pinky_margin = %g and corner_radius = %g leave less than %.1f mm of case beside'
+                ' the keys' % (MIN_BACK_STRIP, PINKY_MARGIN, BACK_CORNER_R, least_wall)
+            )
+        low, high = 1.0, pinky_corner_r
+        for _ in range(12):
+            middle = 0.5 * (low + high)
+            if wall_lift(middle) is None:
+                high = middle
+            else:
+                low = middle
+        pinky_corner_r = low
+        strip_lift = back_lift(pinky_corner_r)
+        print(
+            'corner_radius = %g does not fit on the raised back: the back pinky corner is made %.1f instead'
+            % (BACK_CORNER_R, pinky_corner_r)
+        )
+    lift = wall_lift(pinky_corner_r)
+    print(
+        'back_margin = %g leaves less than %.1f mm of case behind the keys: the back on the pinky side is moved'
+        ' out %.1f mm more' % (MIN_BACK_STRIP, least_wall, lift - strip_lift)
+    )
 
 # ---------------------------------------------------------------- the outline
-case_outline = hexagon_outline(lift)
+case_outline = hexagon_outline(lift, pinky_corner_r)
 outline_corners = hexagon_corners(lift)
+inner_corner_r = inner_corner_radius(outline_corners[2], inner_slope, inner_back_r)
+if inner_corner_r < inner_back_r:
+    print(
+        "corner_radius = %g does not fit on the case's inner side beside the thumbs: the inner back corner is made"
+        ' %.1f instead' % (BACK_CORNER_R, inner_corner_r)
+    )
 sharp_outline = Polygon(outline_corners)
 back_pinky_y = outline_corners[0][1]
 controller_margin = case_outline.exterior.distance(controller_box)
 if not (case_outline.contains(controller_box) and controller_margin >= CONTROLLER_MARGIN - 1e-6):
     sys.exit('back_margin = %g leaves no room for the controller' % MIN_BACK_STRIP)
-if controller_margin < 3.0:
-    sys.exit('board box BP closer than 3 mm to the outline')
 opening_margin = case_outline.exterior.distance(joined_opening)
-if not (case_outline.contains(joined_opening) and opening_margin >= WELL_WALL):
+if not (case_outline.contains(joined_opening) and opening_margin >= least_wall - 1e-6):
     y = shapely.ops.nearest_points(case_outline.exterior, joined_opening)[0].y
     if y > thumb_back_y:
-        problem = 'back_margin = %g is too small, or corner_radius = %g too large' % (
+        problem = 'pinky_margin = %g or back_margin = %g is too small, or corner_radius = %g too large' % (
+            PINKY_MARGIN,
             MIN_BACK_STRIP,
             BACK_CORNER_R,
         )
@@ -357,7 +526,12 @@ if not (case_outline.contains(joined_opening) and opening_margin >= WELL_WALL):
             PALM_LENGTH,
             FRONT_PINKY_R,
         )
+    if least_wall > WELL_WALL:
+        problem += ' (or top_edge_round = %g and opening_edge_round = %g, which need it, too large)' % (
+            OUTER_ROUND,
+            OPENING_ROUND,
+        )
     sys.exit(
-        '%s: only %.1f mm of case is left beside the keys, and it must be at least %g'
-        % (problem, opening_margin, WELL_WALL)
+        '%s: only %.1f mm of case is left beside the keys, and it must be at least %.1f'
+        % (problem, opening_margin, least_wall)
     )

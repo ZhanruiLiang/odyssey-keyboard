@@ -54,20 +54,41 @@ def post_plan(point):
     return Point(point).buffer(POST_D / 2)
 
 
+FAR = 600.0  # longer than the case
+
+
+def seam_ends(y):
+    """u of the seam's ends and middle, for a cut at y."""
+    x0, _, x1, _ = LineString([(-FAR, y), (FAR, y)]).intersection(case_outline).bounds
+    return x0, x1, 0.5 * (x0 + x1)
+
+
+def has_ears(y, clear):
+    """Is there a clear place for an ear on the case's side near each end of a cut at y?"""
+    _, _, middle = seam_ends(y)
+    near = [p for p in clear if SEAM_EAR_DISTANCE <= p.y - y <= SEAM_EAR_REACH]
+    return any(p.x < middle for p in near) and any(p.x >= middle for p in near)
+
+
 def seam_y():
-    """y of the cut: SEAM_OFFSET in front of the openings, or further if the ear beside the thumbs needs it."""
+    """y of the cut: SEAM_OFFSET in front of the openings, or further if an ear beside the seam needs it."""
     y = joined_opening.bounds[1] - SEAM_OFFSET
     ring = [ear_ring.interpolate(t) for t in np.arange(0, ear_ring.length, 0.5)]
-    places = [p for p in ring if p.x > 0 and abs(p.y - y) < SEAM_EAR_REACH]
-    clear = [
-        p.y for p in places if not any(post_plan(p).intersects(q) for q in OBSTACLES.values())
-    ]
-    return min(y, max(clear) - SEAM_EAR_DISTANCE - 1e-6) if clear else y
+    clear = [p for p in ring if not any(post_plan(p).intersects(q) for q in OBSTACLES.values())]
+    # the cut as near to y as leaves an ear its distance from a clear place at each end
+    further = {p.y - SEAM_EAR_DISTANCE - 1e-6 for p in clear}
+    candidates = [y] + sorted((c for c in further if c < y), reverse=True)
+    fitting = [c for c in candidates if has_ears(c, clear)]
+    return fitting[0] if fitting else y
 
 
 seam_origin = np.array([0.0, seam_y()])
 SEAM_OFFSET = round(joined_opening.bounds[1] - seam_origin[1], 6)
-FAR = 600.0  # longer than the case
+if SEAM_OFFSET > setting('SPL_OFF', 7.0) + 1e-6:
+    print(
+        'case.split_offset %g leaves no room for the cover screws beside the seam: the seam moved to %.2f'
+        % (setting('SPL_OFF', 7.0), SEAM_OFFSET)
+    )
 
 
 def seam_s_of(P):

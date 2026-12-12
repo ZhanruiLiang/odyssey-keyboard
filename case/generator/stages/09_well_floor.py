@@ -321,6 +321,9 @@ def lower_band_to_case_top(S):
         S['zH0'][band] -= drop
         S['dnb'] = np.zeros(len(S['st']))
         S['dnb'][band] = drop
+        # The lower top brings the leaning face closer to the high column's boards: cover them again (stage 03).
+        parts = part_samples([dict(id=key_id) for key_id in S['kh']])
+        cover_parts(S, dict(parts=in_sections(S, cKDTree(S['P']), parts)), refuse=False)
 
 
 def ease_low_faces(S):
@@ -399,6 +402,9 @@ def keep_step_below_caps(S):
     S['rBcap'] = np.full(len(S['st']), STEP_ROUND)
     fit_step_rounds(S)
     first_st = S['st'].copy()
+    # the face goes no nearer to the high column's parts than stage 03 put it for them (cover_parts)
+    parts = part_samples([dict(id=key_id) for key_id in S['kh']])
+    for_parts = np.minimum(face_least(S, dict(parts=in_sections(S, cKDTree(S['P']), parts))), first_st)
     moved = np.zeros(len(first_st))
     half_mm = int(round(0.5 / STATION_SPACING))
     for _ in range(12):
@@ -414,8 +420,9 @@ def keep_step_below_caps(S):
         S['rBcap'] = np.where(shrinkable, S['rB'] * 0.6, S['rBcap'])
         # Neighbouring stations move along, smoothly. Otherwise the face would get fins.
         moved = moved + np.where(entering & ~shrinkable, 0.1, 0.0)
-        S['st'] = first_st - running_envelope(
-            moved, int(round(FACE_MOVE_SPREAD / STATION_SPACING)), 'max'
+        S['st'] = np.maximum(
+            first_st - running_envelope(moved, int(round(FACE_MOVE_SPREAD / STATION_SPACING)), 'max'),
+            for_parts,
         )
         fit_step_rounds(S)
     if entering.any():
@@ -930,6 +937,7 @@ ease_into_plates()
 keep_below_caps()
 floor_heights = np.maximum(np.minimum(floor_heights, cap_z), 0.5)
 
+
 # ---------------------------------------------------------------- the B slope on the floor
 # The floor near B takes the slope's shape (stage 07). First the slope itself, then the corner
 # between B, c5r2 and c6r2. Then the points shared with the shell get exactly the shell's height.
@@ -1176,6 +1184,67 @@ def meet_wall_start():
 match_ring()
 flatten_c6r2_strip()
 meet_wall_start()
+
+
+# ---- boards
+# A ramp between keys of different heights can pass close over the higher key's board edge or over a
+# bend between the two, and so can the slope and the corner above. Last, the free floor is made to
+# stay SKIN_MIN above every board, socket and bend, as stage 13's fit check measures them: a ball of
+# SKIN_MIN + PART_COVER around each of their points stays under the floor's points. Where it does not,
+# the flat triangles between the points must keep that too: a point that is above the balls grown by
+# its longest edge is, and so is every triangle with such corners. The floor is raised that far by the
+# smoothest lift that does it, and nothing at the plates, steps and rails: as the free floor itself was
+# made (the mesh's Laplace equations, here with the shortfall as a floor under the lift). Never into a
+# keycap's space.
+def part_floor(reach):
+    """The height that the free floor keeps above to stay reach from the parts, at each point (-1000: no
+    part near). reach: one for all points, or one for each."""
+    points = all_part_samples()
+    least = np.full(vertex_count, -1e3)
+    xy = floor_xy[free_index]
+    reach = np.broadcast_to(reach, vertex_count)[free_index]
+    for k, near in enumerate(cKDTree(points[:, :2]).query_ball_point(xy, reach)):
+        if near:
+            p = points[near]
+            rise = np.sqrt(np.maximum(reach[k] ** 2 - ((p[:, :2] - xy[k]) ** 2).sum(1), 0.0))
+            least[free_index[k]] = np.max(p[:, 2] + rise)
+    return least
+
+
+def smoothest_lift(shortfall):
+    """The smoothest lift of the free floor that is at least shortfall at each point, 0 at the fixed ones:
+    the Laplace equations with the points where it is held up at their shortfall, found by adding the points
+    that end up short and freeing those that pull the lift down (an active set).
+    """
+    lift = np.zeros(vertex_count)
+    held = free & (shortfall > 0)
+    for _ in range(30):
+        loose = free & ~held
+        lift[:] = 0.0
+        lift[held] = shortfall[held]
+        lift[loose] = spsolve(laplacian[loose][:, loose].tocsc(), -laplacian[loose][:, held] @ shortfall[held])
+        pull = laplacian @ lift  # > 0: the point holds the lift up
+        now_held = (held & (pull > 0)) | (loose & (lift < shortfall - 1e-9))
+        if (now_held == held).all():
+            break
+        held = now_held
+    return lift
+
+
+unraised = floor_heights.copy()
+if (free & (part_floor(SKIN_MIN + PART_COVER) > floor_heights)).any():
+    edges = np.r_[floor_triangles[:, [0, 1]], floor_triangles[:, [1, 2]], floor_triangles[:, [2, 0]]]
+    longest_edge = np.zeros(vertex_count)
+    for end in (0, 1):
+        np.maximum.at(longest_edge, edges[:, end], np.linalg.norm(np.diff(floor_xy[edges], axis=1)[:, 0], axis=1))
+    shortfall = np.where(free, part_floor(SKIN_MIN + PART_COVER + longest_edge) - floor_heights, 0.0)
+    lift = smoothest_lift(shortfall)
+    raised_floor = lift > 1e-6
+    floor_heights[raised_floor] = np.minimum(unraised[raised_floor] + lift[raised_floor], cap_z[raised_floor])
+    print(
+        '  floor raised over the boards at %d points (%d short), by up to %.2f mm'
+        % (raised_floor.sum(), (shortfall > 0).sum(), np.max(floor_heights - unraised))
+    )
 
 
 # ---------------------------------------------------------------- the floor as a solid

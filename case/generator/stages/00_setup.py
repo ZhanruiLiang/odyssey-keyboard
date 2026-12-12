@@ -44,6 +44,8 @@ Provides: setting(name, default)       a setting as a number
                                        column
           CAP_OUTLINES                 by key id: plan outline of the key's cap with clearance
           CAP_TOP                      height of a cap's top above the plate
+          KEY_LIFT                     how much the keys are lifted so that the parts under them clear
+                                       the bottom cover (case/source/holders)
           key_to_world, cap_half_size  a key: its points in the world; half sizes of its cap with
                                        clearance
           largest_polygon              the largest polygon of a region
@@ -156,7 +158,13 @@ NUMBER_ROW_IDS = [f'c{i}r0' for i in range(7)]
 FRONT_IDS = {'c0r4', 'c1r4', 'c2r4', 'c3r4', 'c4r4', 'c5r3', 'c6r2'}
 
 with open(data_path('holders_L.meta.json')) as f:
-    floor_z = json.load(f)['floorZ']
+    holders_meta = json.load(f)
+floor_z, KEY_LIFT = holders_meta['floorZ'], holders_meta['lift']
+if holders_meta['cover_thickness'] != setting('COV_T', 3.0):
+    sys.exit(
+        'cover_thickness is %g, but the keys were placed for %g: run python tools/assets.py inputs'
+        % (setting('COV_T', 3.0), holders_meta['cover_thickness'])
+    )
 with open(data_path('keyframes.json')) as f:
     KEYS = [
         {
@@ -167,7 +175,7 @@ with open(data_path('keyframes.json')) as f:
         for key in json.load(f)['keys']
     ]
 for k in KEYS:
-    k['M'][2, 3] -= floor_z
+    k['M'][2, 3] -= floor_z - KEY_LIFT
 KEY = {k['id']: k for k in KEYS}
 CAP_OUTLINES = {k['id']: cap_outline(k) for k in KEYS}
 

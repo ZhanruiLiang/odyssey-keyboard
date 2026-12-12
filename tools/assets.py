@@ -35,10 +35,10 @@ def make_layout(bld, work, log, env):
     shutil.copy(os.path.join(target, 'keyframes.json'), os.path.join(DATA, 'keyframes.json'))
 
 
-def make_holders(bld, log):
+def make_holders(bld, log, env):
     say('  switch holders')
     layout = os.path.join(DATA, 'keyframes.json')
-    run([bld.py, 'case/source/holders/holders.py', layout, DATA], log, 300, bld.env)
+    run([bld.py, 'case/source/holders/holders.py', layout, DATA], log, 300, dict(bld.env, **env))
 
 
 def inputs(bld):
@@ -46,7 +46,7 @@ def inputs(bld):
     work = make_folder(WORK, 'inputs')
     log = os.path.join(work, 'inputs.log')
     make_layout(bld, work, log, env)
-    make_holders(bld, log)
+    make_holders(bld, log, env)
 
     py = bld.py
     lib = os.path.join(REPO, 'pcb/lib')

@@ -52,6 +52,68 @@ def report_rails():
 report_rails()
 case_cover = case_cover + controller_rails
 
+# ---------------------------------------------------------------- fit check (see fit.py)
+# before PARTS: a quick build (run.py, level 2) stops right after it
+fit_check.begin()
+fit_parts = {'case': case, 'palm': palm, 'cover_case': case_cover, 'cover_palm': palm_cover}
+fit_part_names = list(fit_parts)
+for fit_i, fit_a in enumerate(fit_part_names):
+    for fit_b in fit_part_names[fit_i + 1 :]:
+        fit_check.overlap(
+            fit_a, fit_b, fit_check.volume_of(fit_parts[fit_a], fit_parts[fit_b]), 'cover_clearance, split_offset'
+        )
+for fit_name in ('case', 'palm'):
+    fit_check.overlap(
+        'controller (+0.5)',
+        fit_name,
+        fit_check.volume_of(grown_controller, fit_parts[fit_name]),
+        'battery_slot, cover_thickness, usb_cable_bend_radius',
+    )
+fit_switch = frame_solid(shapely.box(-11.6, -3.75, 11.6, 3.75), -1.0, 8.0, switch_frame)
+if HAS_DISPLAY:
+    fit_display = display_module + display_wire_room
+    fit_display_neighbours = {
+        'case': case,
+        'palm': palm,
+        'cover (case half)': case_cover,
+        'controller': controller,
+        'rails': controller_rails,
+        'USB-C extender': usb_extender,
+        'power switch': fit_switch,
+        'key PCBs': all_boards,
+        'PCB connectors': fit_board_rooms[1][1],
+        'PCB bends': fit_board_rooms[0][1],
+        'FFC channels': fit_check.union(
+            [prism(plan, COVER_T, COVER_T + CABLE_ROOM) for _, plan, _ in cable_channels]
+        ),
+    }
+    for fit_name, fit_part in fit_display_neighbours.items():
+        fit_check.overlap(
+            'display and its wires',
+            fit_name,
+            fit_check.volume_of(fit_display, fit_part),
+            'display_wall_margin, the c6 options in [layout]',
+        )
+fit_check.pair('rails', 'case', 0.3, fit_check.gap_of(controller_rails, case, 0.3), 'rail_clearance')
+for fit_name, fit_part in (
+    ('cover ears', fit_corner_ears + fit_seam_ears),
+    ('USB-C extender', usb_extender),
+    ('controller', controller),
+):
+    fit_check.pair(
+        'power switch', fit_name, 0.5, fit_check.gap_of(fit_switch, fit_part, 0.5), 'switch_offset, usb_port_offset'
+    )
+fit_skirts = fit_check.union([fit_check.skirt_space(key, 0.5, 1.0) for key in KEYS])
+for fit_name in ('case', 'palm'):
+    fit_check.overlap(
+        'pressed keycap skirts',
+        fit_name,
+        fit_check.volume_of(fit_skirts, fit_parts[fit_name]),
+        'key_clearance, rim_side, rim_front, rim_back, rim_thumb',
+    )
+fit_check.stop_if_failed('19')
+fit_parts = fit_display_neighbours = None  # so that stage 20 can free the palm
+
 # ---------------------------------------------------------------- report: the parts
 PARTS = {'case': case, 'palm': palm, 'cover_case': case_cover, 'cover_palm': palm_cover}
 for part, ears in (

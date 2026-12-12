@@ -35,6 +35,7 @@ INSERT_LENGTH = setting('INS_L', 5.7)
 INSERT_HOLE = setting('INSERT_HOLE', INSERT_D - 0.15)
 INSERT_HOLE_DEPTH = setting('INS_DEEP', INSERT_LENGTH + 1.0)
 INSERT_CHAMFER = setting('INS_CH', 0.5)  # 45 degree chamfer at the hole's entry
+ABOVE_INSERT_HOLE = 1.0  # material left over a hole, at least
 
 # ---- ears
 POST_D = setting('POST_D', 8.0)

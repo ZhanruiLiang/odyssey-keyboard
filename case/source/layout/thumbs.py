@@ -50,6 +50,11 @@ NO_PLACE = (
     ' their defaults.'
 )
 
+U_TOO_CLOSE = (
+    'The upper thumb key %s is too close to the key well: raise layout.upper_thumb_height or upper_thumb_tilt, or set a'
+    ' larger thumb_distance or a smaller roll_c5.'
+)
+
 ROW = ('T3', 'T2', 'N')
 THUMBS = (*ROW, 'U2', 'U3')
 
@@ -259,12 +264,12 @@ def solve_u_keys(row):
     """How far U2 and U3 are behind the lower keys, and U3 to the side."""
 
     def u_slack(key, others, *places):
-        """How much room a U key has to these keys and the main well; also all the solids."""
+        """How much room a U key has to these keys; also all the solids."""
         solids = thumb_solids({**row, **u_frames(row, *places)})
         u = solids[key]
         values = [slack(clearances(u, solids[other])) for other in others]
         values += [wall_between(u, solids[t]) - MIN_WALL for t in ROW]
-        return min(values + [well_slack(u)]), solids
+        return min(values), solids
 
     def u2_slack(behind):
         return u_slack('U2', ROW, behind, 60.0)[0]
@@ -276,9 +281,16 @@ def solve_u_keys(row):
         value, solids = u_slack('U3', [*ROW, 'U2'], u2_behind, u3_behind, aside)
         return min(value, fin_between(solids['U2'], solids['U3']) - MIN_FIN)
 
+    # The keys of the well are beside a U key, not in front of it: moving it back does not take it
+    # away from them, it only slides it along them. So it stays where its own row puts it, and stops
+    # the build if a well key is too close there.
     u2_behind = first_feasible(u2_slack, MIN_BEHIND, 40.0)
     u3_behind = first_feasible(u3_slack, MIN_BEHIND, 40.0)
     u3_aside = first_feasible(u3_fin_slack, 0.0, 8.0)
+    solids = u_slack('U3', [], u2_behind, u3_behind, u3_aside)[1]
+    for key in ('U2', 'U3'):
+        if well_slack(solids[key]) < 0:
+            sys.exit(U_TOO_CLOSE % key)
     return u2_behind, u3_behind, u3_aside
 
 

@@ -11,14 +11,24 @@ Provides: case          with the ports
           switch_frame  the switch's frame on the wall
 """
 
-switch_x = setting('SW_X', usb_x - setting('SW_DX', 31.9))
-switch_z = setting('SW_Z', usb_z)
 LEVER_CLEARANCE = setting('SW_CL', 0.35)  # clearance around the switch's lever
 SWITCH_RECESS = setting('SW_INSET', 1.0)  # depth of the recess
 SW_INSET_CL = setting('SW_INSET_CL', 0.3)  # clearance around the switch's frame
 LEVER_WIDTH, LEVER_HEIGHT, LEVER_TRAVEL = 5.4, 3.8, 3.2
 FRAME_HALF_W, FRAME_HALF_H = 11.6, 3.75  # the switch's frame with its ears
-check_wall('switch_offset', usb_x - switch_x, switch_x, 12, lambda value: usb_x - value)
+SWITCH_GAP = setting('SW_GAP', 4.3)  # along the wall from the end of the port's plate, 32 wide, to the switch's frame
+
+
+def switch_place(gap):
+    """x of the switch's middle, toward the pinky side of the port. Rounded to a micrometre, so that the sum does
+    not differ in the last digit.
+    """
+    return usb_x - round(16 + FRAME_HALF_W + gap, 6)
+
+
+switch_x = setting('SW_X', switch_place(SWITCH_GAP))
+switch_z = setting('SW_Z', usb_z)
+check_wall('switch_offset', SWITCH_GAP, switch_x, 12, switch_place)
 switch_frame, switch_chord, switch_normal, switch_wall_high, switch_wall_low = chord_frame(
     switch_x - 12, switch_x + 12, switch_x, switch_z
 )
