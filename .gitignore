@@ -24,4 +24,3 @@ fp-info-cache
 
 # the board files to order are kept, even if your global gitignore skips *.zip
 !bin/pcb/*.zip
-!bin/pcb/ordered/*.zip

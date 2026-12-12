@@ -104,7 +104,7 @@ flex_renders = true       # write flexcav_sections.png and flexcav_bottom.png, p
 # RCVX = 2.0              # mm   corner radius of the key openings
 
 [layout]
-# Where the keys are. Columns are c0 (little finger) to c6 (inner). Moved keys need new boards: ordered ones don't fit.
+# Where the keys are. Columns are c0 (little finger) to c6 (inner). Moved keys need new boards.
 # To apply a change (until then, the build warns you and keeps the old layout):
 #   1. python tools/assets.py inputs    the new layout, and the switch holders
 #   2. python -m odyssey build pcb      the boards (about 2 h)

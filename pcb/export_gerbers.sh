@@ -1,8 +1,7 @@
 #!/bin/sh
 # export_gerbers.sh [BOARD...]: the files to order the boards with -> $OUT/<board>_gerbers.zip
 # BOARD: well_L, well_R, thumbs_L, thumbs_R, controller_L or controller_R. Default: all six.
-# OUT is bin/pcb by default. The zips in bin/pcb/ordered/ are those of the boards that were really ordered;
-# the options below are the ones they were made with.
+# OUT is bin/pcb by default.
 # Stops at a board with errors or missing tracks.
 set -eu
 
