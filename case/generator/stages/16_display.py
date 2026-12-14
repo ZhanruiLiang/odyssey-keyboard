@@ -40,10 +40,10 @@ display_across = np.cross(display_normal, display_along)
 module_to_world = np.c_[display_along, display_across, display_normal, display_centre]
 
 
-def module_box(s0, s1, w0, w1, n0, n1):
-    """A box on the module, as a solid in the world."""
+def module_box(s0, s1, w0, w1, n0, n1, world=True):
+    """A box on the module, as a solid in the world (world=False: in the module's own axes)."""
     box = m3.Manifold.cube([s1 - s0, w1 - w0, n1 - n0]).translate([s0, w0, n0])
-    return box.transform(module_to_world)
+    return box.transform(module_to_world) if world else box
 
 
 # s of the board's two ends
@@ -137,20 +137,23 @@ pin_s = pcb_pins - PIN_ROW
 
 
 def header_solid():
-    """The pin strip under the board."""
-    strip = module_box(pin_s - 1.27, pin_s + 1.27, -5.08, 5.08, pcb_bottom - 2.5, pcb_bottom)
+    """The pin strip under the board, in the module's own axes."""
+    strip = module_box(pin_s - 1.27, pin_s + 1.27, -5.08, 5.08, pcb_bottom - 2.5, pcb_bottom, world=False)
     pin_bottom, pin_top = pcb_bottom - 5.5, pcb_bottom + 0.01
     pins = [
-        module_box(pin_s - 0.32, pin_s + 0.32, w - 0.32, w + 0.32, pin_bottom, pin_top)
+        module_box(pin_s - 0.32, pin_s + 0.32, w - 0.32, w + 0.32, pin_bottom, pin_top, world=False)
         for w in (-3.81, -1.27, 1.27, 3.81)
     ]
     return strip + m3.Manifold.batch_boolean(pins, m3.OpType.Add)
 
 
-pcb = module_box(pcb_far, pcb_pins, -pcb_half_w, pcb_half_w, pcb_bottom, -GLASS_HEIGHT)
-glass = module_box(-GLASS_LENGTH / 2, GLASS_LENGTH / 2, -GLASS_WIDTH / 2, GLASS_WIDTH / 2, -GLASS_HEIGHT, 0.0)
+# joined in the module's own axes, where the touching faces are exactly level, then placed in the world
+pcb = module_box(pcb_far, pcb_pins, -pcb_half_w, pcb_half_w, pcb_bottom, -GLASS_HEIGHT, world=False)
+glass = module_box(
+    -GLASS_LENGTH / 2, GLASS_LENGTH / 2, -GLASS_WIDTH / 2, GLASS_WIDTH / 2, -GLASS_HEIGHT, 0.0, world=False
+)
 header = header_solid()
-display_module = m3.Manifold.batch_boolean([pcb, glass, header], m3.OpType.Add)
+display_module = m3.Manifold.batch_boolean([pcb, glass, header], m3.OpType.Add).transform(module_to_world)
 # four soldered wires, with 10 mm of room to bend
 display_wire_room = module_box(
     pin_s - 1.6, pin_s + 1.6, -5.4, 5.4, pcb_bottom - 15.5, pcb_bottom - 5.5
