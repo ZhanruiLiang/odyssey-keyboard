@@ -468,16 +468,35 @@ The columns are `c0` and `c1` (little finger), `c2` (ring finger), `c3` (middle 
 and `c6`, the short column on the inner side. Each column is an arc of keys, number row at the back. Angles are in
 degrees.
 
-| Setting           | Default | Range     | What it does                                                                                                                                             |
-| ----------------- | ------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `curl_c0_c1`      | 10      | 5 to 20   | How much further the top two keys of `c0` and `c1` curl up towards you, on top of the arc. Half of it is between rows 2 and 1, half between rows 1 and 0 |
-| `curl_c2_c3`      | 0       | 0 to 10   | The same for `c2` and `c3`                                                                                                                               |
-| `curl_c4`         | 5       | 0 to 5    | The same for `c4`. More would put its number-row key over `c3`                                                                                           |
-| `curl_c5`         | 10      | 0 to 14   | The same for `c5` and `c6`                                                                                                                               |
-| `roll_c4`         | 5       | 4 to 8    | How far `c4` tilts sideways into the well: its inner edge rises. `c5` and `c6` tilt with it. Less leaves too little case over `c4r0`'s board             |
-| `roll_c5`         | 10      | 4 to 10.5 | How far `c5` tilts into the well in total. More, with a large `roll_c4` and `curl_c5`, makes the keys of `c5` and `c6` touch                             |
-| `c6_counter_roll` | 10      | 8.5 to 20 | How much of `c5`'s tilt `c6` takes back, so that it is flatter than `c5`                                                                                 |
-| `pinky_stagger`   | 0       | -2 to 6   | How much further, in mm, `c0` and `c1` sit towards you, along their arc. Below 0 they move away from you                                                 |
+| Setting                 | Default | Range      | What it does                                                                                                                                                      |
+| ----------------------- | ------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `curl_c0_c1`            | 10      | 5 to 20    | How much further the top two keys of `c0` and `c1` curl up towards you, on top of the arc. Half of it is between rows 2 and 1, half between rows 1 and 0          |
+| `curl_c2_c3`            | 0       | 0 to 10    | The same for `c2` and `c3`                                                                                                                                        |
+| `curl_c4`               | 5       | 0 to 5     | The same for `c4`. More would put its number-row key over `c3`                                                                                                    |
+| `curl_c5`               | 10      | 0 to 14    | The same for `c5` and `c6`                                                                                                                                        |
+| `roll_c4`               | 5       | 4 to 8     | How far `c4` tilts sideways into the well: its inner edge rises. `c5` and `c6` tilt with it. Less leaves too little case over `c4r0`'s board                      |
+| `roll_c5`               | 10      | 4 to 10.5  | How far `c5` tilts into the well in total. More, with a large `roll_c4` and `curl_c5`, makes the keys of `c5` and `c6` touch                                      |
+| `c6_counter_roll`       | 10      | 8.5 to 20  | How much of `c5`'s tilt `c6` takes back, so that it is flatter than `c5`                                                                                          |
+| `pinky_stagger`         | 0       | -2 to 6    | How much further, in mm, `c0` and `c1` sit towards you, along their arc. Below 0 they move away from you                                                          |
+| `pinky_number_row_back` | 0       | 0 to 21.88 | How far, in mm, the number-row keys of `c0` and `c1` move straight back, keeping their tilt and height. At most until one of them is level with `c2r0`: see below |
+
+With `pinky_number_row_back`, the case between rows 1 and 0 of `c0` and `c1` becomes a bridge: a strip of the top
+that rises along the arc of the columns from the edge in front of it, goes on under the number-row keycaps until it is
+1 mm from them when pressed, and drops into their opening. Towards `c2` it ends in a straight wall, and the outer edge
+of the case follows it. Until there is room for a top at least 1 mm wide between the rounded edges, there is no bridge:
+the gap stays part of the opening, as between any two keys. The bridge starts at about 7.5 to 10.5 mm for most
+layouts, later with a large `curl_c0_c1` (14 mm at `pinky_stagger` 0 and `curl_c0_c1` 15, 18 mm at 3 and 20). At -2
+with 15 or 20, and at 0 with 20, there is none at all.
+
+`tools/assets.py inputs` stops if the value is too large or bends the key-well board too much, and says which values
+work:
+
+- The number row may go back until one of its keys is level with `c2r0`. That is 12.96 mm at `pinky_stagger` -2 and
+  `curl_c0_c1` 5, and 21.88 mm at 6 and 20. It is more with a larger `pinky_stagger` or `curl_c0_c1`, and a little less
+  with a larger `curl_c2_c3`.
+- The board between rows 1 and 0 bends no tighter than every other part of it. With a large
+  `curl_c0_c1` and a small `pinky_stagger`, some values in between bend it too much: for example at `pinky_stagger` 0
+  and `curl_c0_c1` 20 only 0 to 3.3 mm works, and at -2 and 10, 0 to 6.2 or 10.5 to the level of `c2r0`.
 
 #### Thumb keys
 
@@ -502,7 +521,8 @@ Change the values in `odyssey.toml`, then run these in order:
 .venv/bin/python -m odyssey build case
 ```
 
-1. `tools/assets.py inputs` works out the new key positions and switch holders. It stops if two keys come too close.
+1. `tools/assets.py inputs` works out the new key positions and switch holders. It stops if two keys come too close,
+   or if the key-well board could not bend to them.
 2. `build pcb` makes the new boards with their copper tracks and checks them in KiCad. It takes about 2 hours and
    needs everything listed in [How the code is organised](#how-the-code-is-organised).
 3. `build case` builds the case around the new keys and boards. It stops if the boards would not fit or could not be
