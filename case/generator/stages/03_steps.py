@@ -224,7 +224,8 @@ def facing_side(key, toward):
 # stage 05) through the lip that would cover r0's switch at the front of r0's cap (r0's plate at its front edge + the
 # side rim). It goes on rising under r0's cap until it comes CAP_CLEARANCE from r0's pressed keycap: there the bridge
 # ends, and drops into r0's opening. Between the centres of c0 and c1 both the heights and that end go from c0's to
-# c1's, so the top, its back edge and the drop have no step between the columns.
+# c1's, so the top, its back edge and the drop have no step between the columns. With RIM_LIFT, stage 06 raises the
+# arc's start as the lip beside it, keeping its end.
 # A bridge needs a gap between the caps of r1 and r0, and room for the rounds of its two edges and BRIDGE_LEAST_TOP
 # between them, along both columns. With less (c0r0 and c1r0 moved back only a little), there is no bridge: the gap
 # stays part of the opening, as between any two keys.
@@ -268,6 +269,14 @@ def pressed_cap_distance(key, y, z):
     return float(np.hypot(max(low_y - u, 0, u - high_y), max(low_z - v, 0, v - high_z)))
 
 
+def arc_centre(start, through, radius):
+    """Centre (y, z) of the circle of a radius, curving up, from start (y, z) through a point behind it."""
+    start, through = np.asarray(start, float), np.asarray(through, float)
+    half = np.linalg.norm(through - start) / 2
+    up = np.array([start[1] - through[1], through[0] - start[0]]) / (2 * half)
+    return (start + through) / 2 + up * np.sqrt(radius**2 - half**2)
+
+
 def column_arc(c):
     """The bridge's arc along column c, at its centre x: where it starts and ends, its heights there, its circle."""
     r1, r0 = KEY[f'c{c}r1'], KEY[f'c{c}r0']
@@ -276,10 +285,7 @@ def column_arc(c):
     a = plate_z(r1, (x, y_a)) + BRIDGE_RIM + BRIDGE_FRONT_OFFSET
     z_cap = plate_edge_z(r0, -(19 * r0['u'] - 1) / 2, x) + BRIDGE_RIM + BRIDGE_BACK_OFFSET
     radius = BRIDGE_RADIUS or column_radius(c)
-    start, through = np.array([y_a, a]), np.array([y_cap, z_cap])
-    half = np.linalg.norm(through - start) / 2
-    up = np.array([start[1] - through[1], through[0] - start[0]]) / (2 * half)
-    centre = (start + through) / 2 + up * np.sqrt(radius**2 - half**2)
+    centre = arc_centre((y_a, a), (y_cap, z_cap), radius)
     ys = np.arange(y_a, r0['M'][1, 3], 0.005)
     zs = centre[1] - np.sqrt(radius**2 - (ys - centre[0]) ** 2)
     clear = np.array([pressed_cap_distance(r0, y, z) for y, z in zip(ys, zs)])
@@ -1103,7 +1109,7 @@ def add_step_wall(S):
         ).intersection(opening_half_plane(start, away, high_normal))
         new = orient(largest_polygon(unary_union([old, wedge]).difference(tongue)), 1.0)
         column_openings[low] = new
-        step_wall_corners.append(start)
+        step_wall_corners.append((start, tongue))
         step_walls.append(dict(kid='c%dr0' % high, pa=start, pb=end, u=along, s=across))
 
 
@@ -1199,31 +1205,43 @@ column_openings[6] = with_fair_inner_edge(straight_c6_opening)
 SHARP_CORNER_ROUND = 0.15  # EDGE_STEP (stage 07) can follow it
 
 
-def sharpen_corner(opening, unrounded, corner):
-    """Make the corner of a step wall sharp again, but for a tiny round that the mesh can follow."""
+def sharpen_corner(opening, unrounded, corner, tongue):
+    """Make the corner of a step wall sharp again, but for a tiny round that the mesh can follow.
+
+    Only what the rounding added in the corner's own wedge of case (its tongue) is taken back. A gap
+    between two columns that ends near the corner stays filled, as all such gaps are: taken back, it
+    would leave a thin spike of case with sharp ends.
+    """
     near = Point(corner).buffer(3 * CONCAVE_ROUND)
-    opening = opening.difference(opening.difference(unrounded).intersection(near))
+    opening = opening.difference(opening.difference(unrounded).intersection(near).intersection(tongue))
     opening = orient(largest_polygon(opening), 1.0)
-    # remove points that the rounding left on straight edges
+    # remove points that the rounding left on straight edges, and needles where a round ended on one
     points = np.asarray(opening.exterior.coords[:-1])
     before, after = points - np.roll(points, 1, 0), np.roll(points, -1, 0) - points
     cross = before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0]
     turn = np.abs(np.arctan2(cross, (before * after).sum(1)))
-    kept = (turn > 1e-6) | (np.linalg.norm(points - corner, axis=1) > 3 * CONCAVE_ROUND)
+    far = np.linalg.norm(points - corner, axis=1) > 3 * CONCAVE_ROUND
+    kept = far | ((turn > 1e-6) & (turn < np.radians(170)))
     opening = orient(Polygon(points[kept]), 1.0)
     r = SHARP_CORNER_ROUND
     closed = opening.buffer(r, join_style=1, quad_segs=32).buffer(-r, join_style=1, quad_segs=32)
     return orient(largest_polygon(unary_union([opening, closed.intersection(near)])), 1.0)
 
 
-def build_main_opening(columns):
-    """The opening of the well."""
+def build_main_opening(columns, cut=None):
+    """The opening of the well, less a cut (the pinky bridge's strip)."""
     unrounded = unary_union(list(columns.values()))
     if unrounded.geom_type != 'Polygon':
         sys.exit('key_clearance is too small (%.2f): the key openings do not meet' % CAP_CLEARANCE)
+    if cut is not None:
+        unrounded = orient(largest_polygon(unrounded.difference(cut)), 1.0)
     opening = orient(round_poly(round_shallow_bends(unrounded), CONVEX_ROUND, CONCAVE_ROUND), 1.0)
-    for corner in step_wall_corners:
-        opening = sharpen_corner(opening, unrounded, corner)
+    for corner, tongue in step_wall_corners:
+        # only where it is an inner corner: where a gap between the two columns ends at it, it sticks out, and is
+        # rounded as all such corners are
+        disc = Point(corner).buffer(0.01)
+        if unrounded.intersection(disc).area > 0.5 * disc.area:
+            opening = sharpen_corner(opening, unrounded, corner, tongue)
     return opening
 
 
@@ -1235,7 +1253,7 @@ main_opening = build_main_opening(column_openings)
 def pinky_bridge(arcs):
     """The bridge, seen from above (None: no bridge)."""
     r1 = unary_union([CAP_OUTLINES['c0r1'], CAP_OUTLINES['c1r1']]).convex_hull
-    bridge = None
+    bridge = strip = None
     if arcs:
         # it ends straight across each column, and from c0's end to c1's between their centres
         c0, c1 = arcs
@@ -1250,21 +1268,19 @@ def pinky_bridge(arcs):
         c2_side = Polygon(
             [end - 1e3 * along, end + 1e3 * along, end + 1e3 * (along + toward_c2), end - 1e3 * (along - toward_c2)]
         )
-        bridge = largest_polygon(band.difference(c2_side).intersection(main_opening))
+        strip = band.difference(c2_side)
+        bridge = largest_polygon(strip.intersection(main_opening))
         r0 = unary_union([CAP_OUTLINES['c0r0'], CAP_OUTLINES['c1r0']])
         print('pinky bridge: %.1f mm2, gap between the caps %.2f mm' % (bridge.area, r0.distance(r1)), flush=True)
-    return bridge
+    return bridge, strip
 
 
-def with_bridge(opening):
-    """The opening without the bridge, its new corners rounded as all the opening's corners are."""
-    return orient(round_poly(opening.difference(PINKY_BRIDGE), CONVEX_ROUND, CONCAVE_ROUND), 1.0)
-
-
-PINKY_BRIDGE = pinky_bridge(PINKY_ARCS)
+# The bridge's outline comes from the opening. Then the opening is made again without the bridge's strip, so that its
+# new corners are rounded, and the step walls' corners sharpened, as all others are.
+PINKY_BRIDGE, pinky_strip = pinky_bridge(PINKY_ARCS)
 if PINKY_BRIDGE is not None:
-    straight_c6_main_opening = with_bridge(straight_c6_main_opening)
-    main_opening = with_bridge(main_opening)
+    straight_c6_main_opening = build_main_opening({**column_openings, 6: straight_c6_opening}, pinky_strip)
+    main_opening = build_main_opening(column_openings, pinky_strip)
 
 # ---------------------------------------------------------------- the back of the number row
 back_cap_points = np.array([p for i in NUMBER_ROW_IDS for p in CAP_OUTLINES[i].exterior.coords])
