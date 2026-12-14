@@ -406,6 +406,8 @@ def keep_step_below_caps(S):
     parts = part_samples([dict(id=key_id) for key_id in S['kh']])
     for_parts = np.minimum(face_least(S, dict(parts=in_sections(S, cKDTree(S['P']), parts))), first_st)
     moved = np.zeros(len(first_st))
+    along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(S['P'], axis=0), axis=1))]
+    held = first_st <= for_parts
     half_mm = int(round(0.5 / STATION_SPACING))
     for _ in range(12):
         xy, z, station = step_profile_points(S)
@@ -418,12 +420,14 @@ def keep_step_below_caps(S):
         entering = np.convolve(entering.astype(float), np.ones(2 * half_mm + 1), 'same') > 0
         shrinkable = entering & (S['rB'] > 0.05)
         S['rBcap'] = np.where(shrinkable, S['rB'] * 0.6, S['rBcap'])
-        # Neighbouring stations move along, smoothly. Otherwise the face would get fins.
-        moved = moved + np.where(entering & ~shrinkable, 0.1, 0.0)
-        S['st'] = np.maximum(
-            first_st - running_envelope(moved, int(round(FACE_MOVE_SPREAD / STATION_SPACING)), 'max'),
-            for_parts,
-        )
+        # Neighbouring stations move along, smoothly. Otherwise the face would get fins. A station that the
+        # parts hold where it is can't move: it doesn't pull its neighbours along.
+        moved = moved + np.where(entering & ~shrinkable & ~held, 0.1, 0.0)
+        free_st = first_st - spread_moves(moved, along)
+        # where the parts hold the face out, it bends out to them as smoothly as it moves
+        hold = np.maximum(for_parts - free_st, 0.0)
+        held = hold > 0
+        S['st'] = np.maximum(free_st + spread_moves(hold, along), for_parts)
         fit_step_rounds(S)
     if entering.any():
         count = entering.sum()

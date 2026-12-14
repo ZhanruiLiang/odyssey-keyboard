@@ -527,6 +527,10 @@ held_z = np.where(
 held_z[on_shelf] = shelf(nodes[on_shelf, 0], nodes[on_shelf, 1])
 held_z[on_bevel] = bevel_z
 held_z[on_palm] = palm_height(nodes[on_palm, 0], nodes[on_palm, 1])
+if PINKY_BRIDGE is not None:  # the bridge's top is held at its height (stage 06), as its lips are
+    on_bridge_top = on_top & shapely.contains_xy(PINKY_BRIDGE, nodes[:, 0], nodes[:, 1])
+    held |= on_bridge_top
+    held_z[on_bridge_top] = pinky_bridge_z(*nodes[on_bridge_top].T)
 
 # ---------------------------------------------------------------- soft edges of the held regions
 # The edge of a held area follows the grid, so a slanted edge is really a staircase, and each stair

@@ -3,7 +3,7 @@
     python tools/assets.py inputs [--config FILE] [--low-memory]
 
   inputs  the key layout, from [layout] in odyssey.toml, and what follows from it, in case/generator/data/ and
-          pcb/lib/. Run it after you move keys.
+          pcb/lib/. Run it after you move keys. Stops first if the key-well board cannot bend to the layout.
 """
 import argparse
 import json
@@ -32,7 +32,21 @@ def make_layout(bld, work, log, env):
     target = os.path.join(work, 'layout')
     job = bld.heavy(['sh', 'case/source/layout/layout.sh', target])
     run(job, log, 1200, dict(bld.env, **env))
+    check_board_bends(os.path.join(target, 'keyframes.json'), env)
     shutil.copy(os.path.join(target, 'keyframes.json'), os.path.join(DATA, 'keyframes.json'))
+
+
+def check_board_bends(keyframes, env):
+    """Stop, in about a second and before anything is replaced, if the key-well board cannot bend to the pinky's
+    number row: pinky_number_row_back takes c0r0 and c1r0 off their column's arc.
+    """
+    sys.path.insert(0, os.path.join(REPO, 'pcb', 'well'))
+    import geom
+
+    settings = [float(env[name]) for name in ('PINKY_NUMBER_ROW_BACK', 'PINKY_STAGGER', 'CURL_C0C1')]
+    problems = geom.number_row_problems(keyframes, *settings)
+    if problems:
+        raise BuildError('\n'.join(problems))
 
 
 def make_holders(bld, log, env):

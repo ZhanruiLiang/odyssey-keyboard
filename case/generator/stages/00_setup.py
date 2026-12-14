@@ -48,6 +48,7 @@ Provides: setting(name, default)       a setting as a number
                                        the bottom cover (case/source/holders)
           key_to_world, cap_half_size  a key: its points in the world; half sizes of its cap with
                                        clearance
+          plate_z                      a plate's height at a plan point
           largest_polygon              the largest polygon of a region
           add_touching                 some regions plus one that touches them
           controller_box               plan of the controller's reserved box
@@ -91,6 +92,12 @@ def data_path(*path):
 def key_to_world(key, points):
     """World positions of points given in a key's own axes (z = 0 is the top of its plate)."""
     return (np.c_[points, np.ones(len(points))] @ key['M'].T)[:, :3]
+
+
+def plate_z(key, p):
+    """Height of a key's plate, extended as a plane, at a point seen from above."""
+    n, c = key['M'][:3, 2], key['M'][:3, 3]
+    return c[2] - (n[0] * (p[0] - c[0]) + n[1] * (p[1] - c[1])) / n[2]
 
 
 def largest_polygon(region):

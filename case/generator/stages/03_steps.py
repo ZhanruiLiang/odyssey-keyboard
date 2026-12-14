@@ -28,17 +28,21 @@ sections, explains most of them. These are used only here and in case/checks/gat
 Takes:    the column openings (01), the keys, the left boards' pieces (02).
 Provides: STEPS, step_walls             the steps; their walls behind the number row
           section_geometry, step_profile (from step_profile.py), step_samples, zone_end,
-          running_envelope              for stage 09
+          running_envelope, bend_along, spread_moves
+                                        for stage 09
           all_part_samples              points on the boards, sockets, bends and connectors, for stages
                                         07 and 09
           FLEX_CLEARANCE, BEND_REACH, grown_board, contacts, bend_hull
                                         the boards' clearance and bends, for stage 11
           connectors, connector_room    the connectors; the room for one (stage 11 makes them)
           part_movers                   the settings that move the parts of some keys up or down
-          MIN_STEP_HEIGHT, STEP_ROUND, STATION_SPACING, FACE_MOVE_SPREAD, MERGE_DISTANCE,
+          MIN_STEP_HEIGHT, STEP_ROUND, STATION_SPACING, FACE_MOVE_SPREAD, FACE_BEND, MERGE_DISTANCE,
           STEP_CAP_GAP, STEP_EPSILON, LIMIT_SMOOTHING
                                         dimensions, see below
           main_opening                  the opening of the main well
+          PINKY_BRIDGE, PINKY_ARCS      the case between c0r1 / c1r1 and c0r0 / c1r0 moved back
+                                        (layout.pinky_number_row_back), and its arcs along c0 and c1 (None:
+                                        no bridge); plate_edge_z, for its heights in stage 06
           thumb_opening                 the thumbs' opening, outside the main well
           thumb_hull_opening            the thumbs' opening with the part inside the main well
           SLOPE_U2, U2_EXTENSION        U2, moved next to B if it is farther out; how far it was moved
@@ -61,6 +65,7 @@ STEP_ROUND = setting('STEPR', 1.0)  # radius of the rounds
 STATION_SPACING = setting('STEPRES', 0.1)
 ROUND_SAMPLING_DEG = setting('STEPDEG', 7.5)  # the rounds have a point every so many degrees
 FACE_MOVE_SPREAD = setting('STEPMVW', 2.0)
+FACE_BEND = setting('STEPKAP', 0.08)  # the most the face's top bends along the step: 1/mm, where it is moved
 MERGE_DISTANCE = setting('STEPDUP', 0.01)  # samples closer than this are merged
 MIN_FACE_LEAN = setting('STEPLEAN', 0.035)  # the least a face leans: mm out per mm down
 STEP_CAP_GAP = setting('STEPCAPM', 0.3)  # gap to the low column's keycaps
@@ -155,6 +160,29 @@ def running_envelope(values, n, kind, sigma=None):
     )
 
 
+def bend_along(values, along):
+    """The most that values bend along the step: their second derivative, per mm of the stations' distance along it."""
+    slope = np.diff(values) / np.maximum(np.diff(along), 1e-9)
+    middle = 0.5 * (along[1:] + along[:-1])
+    return np.max(np.abs(np.diff(slope) / np.maximum(np.diff(middle), 1e-9)), initial=0.0)
+
+
+def spread_moves(moved, along):
+    """How far each station's face moves, as the stations that must move pull their neighbours along, over
+    FACE_MOVE_SPREAD; farther where a large move would otherwise bend the face's top more than FACE_BEND.
+    """
+    reach = FACE_MOVE_SPREAD / STATION_SPACING
+    spread = running_envelope(moved, int(round(reach)), 'max')
+    bend = bend_along(spread, along)
+    if bend > FACE_BEND:
+        # the same shape, longer (its bend goes down with the square of its length), and spread by distance along
+        # the step: near its ends the stations are closer together
+        even = np.arange(0.0, along[-1] + STATION_SPACING, STATION_SPACING)
+        on_even = np.interp(even, along, moved)
+        spread = np.interp(along, even, running_envelope(on_even, int(round(reach * np.sqrt(bend / FACE_BEND))), 'max'))
+    return spread
+
+
 def back_edge(region):
     """The edge of an opening that faces the back: a point on it, its direction, its normal."""
     corners = np.asarray(orient(region, 1.0).exterior.coords)
@@ -185,6 +213,97 @@ def facing_side(key, toward):
     return np.sign((toward - key['M'][:2, 3]) @ key['M'][:2, 0])
 
 
+# ---------------------------------------------------------------- the pinky bridge
+# With layout.pinky_number_row_back, c0r0 and c1r0 sit further back than the rest of their columns. The gap
+# between their caps and those of c0r1 / c1r1 is then case top, not opening: a bridge from the case's outer side to
+# column c2. Its edges are lips, rounded as any other; stage 06 gives them and its top their heights. The r1 openings
+# stay what they are for any key. Toward c2 it ends along one straight line along column c2, touching c2's
+# caps beside it.
+# Its top (stage 06) is, along each pinky column, an arc with the column's own curvature (the circle through its
+# plate centres r1..r4), rising from the lip r1 has at its back edge (A: its plate + the side rim, the lip rule of
+# stage 05) through the lip that would cover r0's switch at the front of r0's cap (r0's plate at its front edge + the
+# side rim). It goes on rising under r0's cap until it comes CAP_CLEARANCE from r0's pressed keycap: there the bridge
+# ends, and drops into r0's opening. Between the centres of c0 and c1 both the heights and that end go from c0's to
+# c1's, so the top, its back edge and the drop have no step between the columns.
+# A bridge needs a gap between the caps of r1 and r0, and room for the rounds of its two edges and BRIDGE_LEAST_TOP
+# between them, along both columns. With less (c0r0 and c1r0 moved back only a little), there is no bridge: the gap
+# stays part of the opening, as between any two keys.
+# The arcs come first: with a bridge, the steps along c0 and c1 curve over it (Chain). Its outline comes after the
+# openings, below.
+BRIDGE_LEAST_TOP = setting('BRIDGETOP', 1.0)  # mm
+BRIDGE_ROUND = setting('RL', 1.5)  # the rounds of its edges (stage 04's OPENING_ROUND)
+BRIDGE_FRONT_OFFSET = setting('BRIDGEDA', 0.0)  # mm added to A
+BRIDGE_BACK_OFFSET = setting('BRIDGEDB', 0.0)  # mm added to the arc's height at the front of r0's cap
+BRIDGE_RADIUS = setting('BRIDGER', 0.0)  # mm, the arc's radius; 0: the column's
+BRIDGE_RIM = setting('RIM_S', 4.5)  # the side rim above a plate (stage 05's RIM_SIDES)
+with open(data_path('layout.json')) as f:
+    NUMBER_ROW_BACK = float(json.load(f).get('PINKY_NUMBER_ROW_BACK', 0.0))  # how far c0r0 and c1r0 moved back
+
+
+def column_radius(c):
+    """Radius of the circle through the plate centres of c's rows 1..4, seen from the side."""
+    yz = np.array([KEY[f'c{c}r{r}']['M'][1:3, 3] for r in (1, 2, 3, 4)])
+    centre_y, centre_z, k = np.linalg.lstsq(np.c_[2 * yz, np.ones(4)], (yz**2).sum(1), rcond=None)[0]
+    return float(np.sqrt(k + centre_y**2 + centre_z**2))
+
+
+def edge_y(outline, x, back):
+    """y of an outline's back (or front) edge at x."""
+    cut = LineString([(x, -1e3), (x, 1e3)]).intersection(outline)
+    return cut.bounds[3] if back else cut.bounds[1]
+
+
+def plate_edge_z(key, local_y, x):
+    """Height of a key's plate along its edge at local_y (key axes), at x."""
+    ends = key_to_world(key, np.array([[-9.0, local_y, 0.0], [9.0, local_y, 0.0]]))
+    return ends[0, 2] + (x - ends[0, 0]) * (ends[1, 2] - ends[0, 2]) / (ends[1, 0] - ends[0, 0])
+
+
+def pressed_cap_distance(key, y, z):
+    """Distance, in the column's side view, from a point to the space of a key's pressed cap."""
+    high_y, (low_z, high_z) = (19 * key['u'] - 1) / 2, (1.0, CAP_TOP)  # as stage 09's cap_box_sides
+    low_y = -high_y
+    d = np.array([0.0, y - key['M'][1, 3], z - key['M'][2, 3]])
+    u, v = d @ key['M'][:3, 1], d @ key['M'][:3, 2]
+    return float(np.hypot(max(low_y - u, 0, u - high_y), max(low_z - v, 0, v - high_z)))
+
+
+def column_arc(c):
+    """The bridge's arc along column c, at its centre x: where it starts and ends, its heights there, its circle."""
+    r1, r0 = KEY[f'c{c}r1'], KEY[f'c{c}r0']
+    x = (r1['M'][0, 3] + r0['M'][0, 3]) / 2
+    y_a, y_cap = edge_y(CAP_OUTLINES[r1['id']], x, True), edge_y(CAP_OUTLINES[r0['id']], x, False)
+    a = plate_z(r1, (x, y_a)) + BRIDGE_RIM + BRIDGE_FRONT_OFFSET
+    z_cap = plate_edge_z(r0, -(19 * r0['u'] - 1) / 2, x) + BRIDGE_RIM + BRIDGE_BACK_OFFSET
+    radius = BRIDGE_RADIUS or column_radius(c)
+    start, through = np.array([y_a, a]), np.array([y_cap, z_cap])
+    half = np.linalg.norm(through - start) / 2
+    up = np.array([start[1] - through[1], through[0] - start[0]]) / (2 * half)
+    centre = (start + through) / 2 + up * np.sqrt(radius**2 - half**2)
+    ys = np.arange(y_a, r0['M'][1, 3], 0.005)
+    zs = centre[1] - np.sqrt(radius**2 - (ys - centre[0]) ** 2)
+    clear = np.array([pressed_cap_distance(r0, y, z) for y, z in zip(ys, zs)])
+    end = max(int(np.argmax(clear < CAP_CLEARANCE)) if (clear < CAP_CLEARANCE).any() else len(ys), 1) - 1
+    y_b, b = float(ys[end]), float(zs[end])
+    print('pinky bridge: c%d from y %.2f at %.2f to y %.2f at %.2f, radius %.1f' % (c, y_a, a, y_b, b, radius))
+    return dict(x=x, y_a=y_a, y_b=y_b, a=a, b=b, radius=radius, centre=centre, r1=r1, r0=r0)
+
+def bridge_arcs():
+    """The bridge's arcs along c0 and c1 (None: no bridge)."""
+    r0 = unary_union([CAP_OUTLINES['c0r0'], CAP_OUTLINES['c1r0']])
+    r1 = unary_union([CAP_OUTLINES['c0r1'], CAP_OUTLINES['c1r1']]).convex_hull
+    arcs = None
+    if NUMBER_ROW_BACK > 0 and r0.distance(r1) > 0:
+        arcs = column_arc(0), column_arc(1)
+        top = min(arc['y_b'] - arc['y_a'] for arc in arcs) - 2 * BRIDGE_ROUND
+        if top < BRIDGE_LEAST_TOP:
+            print('pinky bridge: none, its top would be %.2f mm wide (least %g)' % (top, BRIDGE_LEAST_TOP))
+            arcs = None
+    return arcs
+
+
+PINKY_ARCS = bridge_arcs()
+
 # ---------------------------------------------------------------- chains
 class Chain:
     """The line along the side of a column's plates that faces a given point, from back to front.
@@ -205,6 +324,30 @@ class Chain:
             gradients += [plane_gradient(key)] * 2
         self.points, self.z = np.array(points), np.array(heights)
         self.gradient = np.array(gradients)
+        if PINKY_ARCS and column in (0, 1):
+            self.curve_over_bridge()
+
+    def curve_over_bridge(self):
+        """Between r0 and r1, where the pinky bridge is, the height goes from one plate's slope to the other's
+        without a corner (a cubic, as the bridge's top is a curve), not straight from one plate's edge to the other's.
+        """
+        ids = [key['id'][2:] for key in self.keys]
+        back = 2 * ids.index('r0') + 1  # r0's front corner; r1's back corner is the next point
+        a, b = self.points[back], self.points[back + 1]
+        length = np.linalg.norm(b - a)
+        direction = (b - a) / length
+        u = np.linspace(0, 1, max(int(np.ceil(length / STATION_SPACING)), 2) + 1)[1:-1]
+        slope_a, slope_b = self.gradient[back] @ direction * length, self.gradient[back + 1] @ direction * length
+        z = (
+            self.z[back] * (2 * u**3 - 3 * u**2 + 1)
+            + slope_a * (u**3 - 2 * u**2 + u)
+            + self.z[back + 1] * (-2 * u**3 + 3 * u**2)
+            + slope_b * (u**3 - u**2)
+        )
+        gradient = self.gradient[back] + u[:, None] * (self.gradient[back + 1] - self.gradient[back])
+        self.points = np.r_[self.points[: back + 1], a + u[:, None] * (b - a), self.points[back + 1 :]]
+        self.z = np.r_[self.z[: back + 1], z, self.z[back + 1 :]]
+        self.gradient = np.r_[self.gradient[: back + 1], gradient, self.gradient[back + 1 :]]
 
     @property
     def backward(self):
@@ -466,7 +609,7 @@ def all_part_samples():
         for i, a in enumerate(ids)
         for b in ids[i + 1 :]
         for contact in contacts(a, b)
-    ]
+    ] + [s_neck_solid(joint) for joint in S_NECKS]
     # rooms of their own: measuring the shared ones here would change how later stages join them
     rooms = [connector_room(c) for c in connectors]
     return np.vstack([part_samples([dict(id=kid) for kid in ids]), solid_samples(bends + rooms, 0.02)])
@@ -475,8 +618,8 @@ def all_part_samples():
 # the [layout] options that move a key's part of the board, by column (as case/source/layout/row5.py); the
 # thumb keys' own
 PART_MOVERS = {
-    'c0': 'curl_c0_c1, pinky_stagger',
-    'c1': 'curl_c0_c1, pinky_stagger',
+    'c0': 'curl_c0_c1, pinky_stagger, pinky_number_row_back',
+    'c1': 'curl_c0_c1, pinky_stagger, pinky_number_row_back',
     'c2': 'curl_c2_c3',
     'c3': 'curl_c2_c3',
     'c4': 'curl_c4, roll_c4',
@@ -578,10 +721,12 @@ def face_limits(S, obstacles, st):
         station, s, z = station[above_foot], s[above_foot], z[above_foot]
         # need[station] = the greatest of these values that belong to that station
         np.maximum.at(need, station, s + lean * (z - top_z[station]) + margin * slant)
+    # behind the number row the wall goes on up from the face's top, straight up (the opening's wall, to the
+    # case's top): there the caps above the face's top count too
     station, s, z = obstacles['caps']
-    beside_face = (z <= top_z[station]) & (z >= foot_z[station] - 0.5)
+    beside_face = ((z <= top_z[station]) | S['band'][station]) & (z >= foot_z[station] - 0.5)
     station, s, z = station[beside_face], s[beside_face], z[beside_face]
-    np.minimum.at(cap, station, s + lean * (z - top_z[station]) - STEP_CAP_GAP * slant)
+    np.minimum.at(cap, station, s + lean * np.minimum(z - top_z[station], 0.0) - STEP_CAP_GAP * slant)
     return need, cap, geometry
 
 
@@ -633,9 +778,9 @@ def place_face(S, obstacles):
     )
 
 
-def straighten_band(S):
+def straighten_band(S, least):
     """Make the top of the face one straight line in the band, as it is a visible edge there. Blend the
-    rest of the step into it.
+    rest of the step into it. least: the least s of the face's top for the high column's parts (parts_least).
     """
     n_band, st, need = S['nband'], S['st'], S['need']
     in_band = np.nonzero(S['band'] & S['ok'])[0]
@@ -652,21 +797,35 @@ def straighten_band(S):
         line_below_upper = np.c_[np.ones(n), t, np.zeros((n, n))]
         max_tilt = setting('STEPBTILT', 0.15)
         cover = board_need - (GRID_ALLOWANCE - BAND_COVER) * np.sqrt(1 + S['lam0'] ** 2)
+        # In the well, the face must be able to bend out from the line to the parts with no more than FACE_BEND: the
+        # line may not lean in over them farther than that.
+        well = np.nonzero(~S['band'] & (least > -NO_LIMIT))[0]
+        t_well = (well - n_band) * STATION_SPACING
+        bendable = least[well] - 0.5 * FACE_BEND * t_well**2
+        line_above_bendable = np.c_[-np.ones(len(well)), -t_well, np.zeros((len(well), n))]
 
-        def highest_line(least):
-            # least: the line must be at least this high
+        def highest_line(least, bend):
+            # least: the line must be at least this high; bend: and within FACE_BEND of the parts
+            rows = len(well) if bend else 0
             return linprog(
                 np.r_[0.0, 0.0, -np.ones(n)],
-                A_ub=np.r_[below_line, line_below_upper, -line_below_upper[: len(least)]],
-                b_ub=np.r_[np.zeros(n), upper, -least],
+                A_ub=np.r_[below_line, line_below_upper, -line_below_upper[: len(least)], line_above_bendable[:rows]],
+                b_ub=np.r_[np.zeros(n), upper, -least, -bendable[:rows]],
                 bounds=[(None, None), (-max_tilt, max_tilt)] + [(None, value) for value in target],
                 method='highs',
             )
 
-        fit = highest_line(np.zeros(0))
-        if fit.success and np.any(fit.x[0] + fit.x[1] * t < cover):
-            covering = highest_line(cover)
-            fit = covering if covering.success else fit
+        def best_line(bend):
+            fit = highest_line(np.zeros(0), bend)
+            if fit.success and np.any(fit.x[0] + fit.x[1] * t < cover):
+                covering = highest_line(cover, bend)
+                fit = covering if covering.success else fit
+            return fit
+
+        fit = best_line(False)
+        if fit.success and np.any(fit.x[0] + fit.x[1] * t_well < bendable):
+            bent = best_line(True)
+            fit = bent if bent.success else fit
         if fit.success:
             pull, tilt = fit.x[0], fit.x[1]
         else:
@@ -674,9 +833,9 @@ def straighten_band(S):
         pull, tilt = float(pull), float(tilt)
         along = (np.arange(len(st)) - n_band) * STATION_SPACING
         st[:n_band] = pull + tilt * along[:n_band]
-        # blend gently: the length is chosen so that the curvature stays below STEPKAP per mm
+        # blend gently: the length is chosen so that the curvature stays below FACE_BEND
         difference = np.max(np.abs(st[n_band : n_band + 4 * WINDOW] - pull))
-        length = max(WINDOW * STATION_SPACING, np.sqrt(6 * difference / setting('STEPKAP', 0.08)))
+        length = max(WINDOW * STATION_SPACING, np.sqrt(6 * difference / FACE_BEND))
         u = np.clip(along / length, 0, 1)
         tilted = tilt * np.minimum(along, length) * (1 - u)
         blended = pull + tilted + (st - pull - tilted) * (3 * u**2 - 2 * u**3)
@@ -684,9 +843,19 @@ def straighten_band(S):
         S['pull'], S['btilt'], S['bneed'] = pull, tilt, float(np.max(board_need))
 
 
+def parts_least(S, obstacles):
+    """face_least where the step is in use, as far as the low column's keycaps allow (-NO_LIMIT elsewhere)."""
+    in_use = S['ok'] & (S['dz'] >= 0.5 * MIN_STEP_HEIGHT)
+    # stations added behind the opening (stage 09 covers again) have no keycap limit
+    up = or_unlimited(S['up_raw'], NO_LIMIT)
+    return np.where(in_use, np.minimum(face_least(S, obstacles), up), -NO_LIMIT)
+
+
 def face_least(S, obstacles):
     """At each station, the least s of the face's top that keeps SKIN_MIN (and PART_COVER) over the high column's
-    parts, as the face now leans (-inf: no part near)."""
+    parts, as the face now leans (-NO_LIMIT: no part near). A part also holds the face out at the stations within
+    WINDOW of it: past the end of a part, a face that came in at once would pass closer to its corner than its own
+    section shows."""
     lean = S['lam0']
     top_z, foot_z = section_geometry(S['zH0'], S['gH'], S['zLw'], S['gL'], S['w'], S['st'], S['lam'])[:2]
     station, s, z = obstacles['parts']
@@ -694,7 +863,7 @@ def face_least(S, obstacles):
     station, s, z = station[above_foot], s[above_foot], z[above_foot]
     least = np.full(len(S['st']), -np.inf)
     np.maximum.at(least, station, s + lean * (z - top_z[station]) + (SKIN_MIN + PART_COVER) * np.sqrt(1 + lean**2))
-    return least
+    return running_envelope(or_unlimited(least, -NO_LIMIT), WINDOW, 'max')
 
 
 def cover_parts(S, obstacles, refuse=True):
@@ -704,12 +873,11 @@ def cover_parts(S, obstacles, refuse=True):
     leave the skin too thin (not once the band is lowered under the case's top, which then covers it).
     """
     raised = np.zeros(len(S['st']), bool)
+    along = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(S['P'], axis=0), axis=1))]
     for _ in range(2):
-        least = running_envelope(or_unlimited(face_least(S, obstacles), -NO_LIMIT), WINDOW, 'max')
-        in_use = S['ok'] & (S['dz'] >= 0.5 * MIN_STEP_HEIGHT)
-        # stations added behind the opening (stage 09 covers again) have no keycap limit
-        up = or_unlimited(S['up_raw'], NO_LIMIT)
-        st = np.where(in_use, np.maximum(S['st'], np.minimum(least, up)), S['st'])
+        least = parts_least(S, obstacles)
+        # the face bends out to the parts as smoothly as stage 09 moves it
+        st = np.maximum(S['st'] + spread_moves(np.maximum(least - S['st'], 0.0), along), least)
         raised |= st > S['st']
         S['st'] = st
     if raised.any():
@@ -718,6 +886,7 @@ def cover_parts(S, obstacles, refuse=True):
     # each part's distance to its station's face, from its top down to its foot, in the step's section.
     top_z, foot_z = section_geometry(S['zH0'], S['gH'], S['zLw'], S['gL'], S['w'], S['st'], S['lam'])[:2]
     station, s, z = obstacles['parts']
+    in_use = S['ok'] & (S['dz'] >= 0.5 * MIN_STEP_HEIGHT)
     kept = in_use[station] & (z > foot_z[station] - SKIN_MIN)
     station, s, z = station[kept], s[kept], z[kept]
     top = np.c_[S['st'][station], top_z[station]]
@@ -841,7 +1010,7 @@ def make_step(column):
         np.maximum.at(hole_edge, station, s)
         S['shl'] = hole_edge + HOLE_CLEARANCE
         place_face(S, obstacles)
-        straighten_band(S)
+        straighten_band(S, parts_least(S, obstacles))
         cover_parts(S, obstacles)
         S['valid'] = S['ok'] & (S['dz'] >= 0.5 * MIN_STEP_HEIGHT)
         extend_back_end(S, low)
@@ -1061,6 +1230,41 @@ def build_main_opening(columns):
 # stages 05 and 06 work out heights on the straight edges
 straight_c6_main_opening = build_main_opening({**column_openings, 6: straight_c6_opening})
 main_opening = build_main_opening(column_openings)
+
+# ---------------------------------------------------------------- the pinky bridge's outline
+def pinky_bridge(arcs):
+    """The bridge, seen from above (None: no bridge)."""
+    r1 = unary_union([CAP_OUTLINES['c0r1'], CAP_OUTLINES['c1r1']]).convex_hull
+    bridge = None
+    if arcs:
+        # it ends straight across each column, and from c0's end to c1's between their centres
+        c0, c1 = arcs
+        back = [(1e3, c1['y_b']), (c1['x'], c1['y_b']), (c0['x'], c0['y_b']), (-1e3, c0['y_b'])]
+        band = Polygon([(-1e3, r1.bounds[3] - 1.0), (1e3, r1.bounds[3] - 1.0), *back]).difference(r1)
+        c2 = np.array([KEY['c2r1']['M'][:2, 3], KEY['c2r0']['M'][:2, 3]])
+        along = (c2[1] - c2[0]) / np.linalg.norm(c2[1] - c2[0])
+        toward_c2 = np.array([along[1], -along[0]])
+        c2_caps = unary_union([CAP_OUTLINES[i] for i in COLUMN_IDS[2]]).intersection(shapely.box(*band.bounds))
+        reach = min((np.asarray(c2_caps.convex_hull.exterior.coords) - c2[0]) @ toward_c2)
+        end = c2[0] + reach * toward_c2
+        c2_side = Polygon(
+            [end - 1e3 * along, end + 1e3 * along, end + 1e3 * (along + toward_c2), end - 1e3 * (along - toward_c2)]
+        )
+        bridge = largest_polygon(band.difference(c2_side).intersection(main_opening))
+        r0 = unary_union([CAP_OUTLINES['c0r0'], CAP_OUTLINES['c1r0']])
+        print('pinky bridge: %.1f mm2, gap between the caps %.2f mm' % (bridge.area, r0.distance(r1)), flush=True)
+    return bridge
+
+
+def with_bridge(opening):
+    """The opening without the bridge, its new corners rounded as all the opening's corners are."""
+    return orient(round_poly(opening.difference(PINKY_BRIDGE), CONVEX_ROUND, CONCAVE_ROUND), 1.0)
+
+
+PINKY_BRIDGE = pinky_bridge(PINKY_ARCS)
+if PINKY_BRIDGE is not None:
+    straight_c6_main_opening = with_bridge(straight_c6_main_opening)
+    main_opening = with_bridge(main_opening)
 
 # ---------------------------------------------------------------- the back of the number row
 back_cap_points = np.array([p for i in NUMBER_ROW_IDS for p in CAP_OUTLINES[i].exterior.coords])

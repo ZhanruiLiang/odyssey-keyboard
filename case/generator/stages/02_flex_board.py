@@ -19,6 +19,8 @@ Provides: well_layout, thumb_layout     the left layouts
           BOARD_KEYS                    by key id: T (local to world), pose, island (local), board
                                         ('well' / 'thumb')
           flat_pieces                   by key id: its piece of board, flat
+          S_NECKS, s_neck_solid         the necks that hang free as an S (pinky number row moved back), and
+                                        their solids
           left_flat_pieces              the same of the left boards only
           local_to_flat, flat_to_local  points, by a key's pose
           piece_to_local                a key's flat polygon to local
@@ -255,8 +257,47 @@ def right_pieces_in_left_layout():
     }
 
 
-left_flat_pieces = layout_pieces(well_layout, thumb_layout)
-right_flat_pieces = right_pieces_in_left_layout() if BOARD_UNION else {}
+# ---------------------------------------------------------------- S-necks
+# Where two keys of a column are far apart in height (layout.pinky_number_row_back), the neck between them is an S
+# that hangs free between their islands. pcb/well/geom.py gives its middle line, `curve`: y and z in the local axes of
+# its key A. It is no part of either key's rigid piece: s_neck_solid makes it, and stages 03 and 11 take it for the
+# bend between the two.
+S_NECKS = [joint for joint in well_layout['joints'] if 'curve' in joint]
+
+
+def s_neck_strip(joint):
+    """The flat strip of an S-neck, between the islands of its two keys."""
+    a, b, half = joint['A'], joint['B'], joint['wid'] / 2
+    y_a, y_b = island_of(well_layout, a).bounds[3], island_of(well_layout, b).bounds[1]
+    ends = [local_to_flat(BOARD_KEYS[kid]['pose'], [(-half, y), (half, y)]) for kid, y in ((a, y_a), (b, y_b))]
+    return MultiPoint(np.vstack(ends)).convex_hull
+
+
+def s_neck_solid(joint, grow=0.0):
+    """An S-neck in the world, grown by `grow` all round."""
+    curve = np.asarray(joint['curve'], float)
+    tangent = np.gradient(curve, axis=0)
+    tangent /= np.linalg.norm(tangent, axis=1)[:, None]
+    curve = np.r_[curve[:1] - grow * tangent[:1], curve, curve[-1:] + grow * tangent[-1:]]
+    tangent = np.r_[tangent[:1], tangent, tangent[-1:]]
+    normal = np.c_[-tangent[:, 1], tangent[:, 0]] * (BOARD_HALF + grow)
+    ring = np.r_[curve - normal, (curve + normal)[::-1]]  # in (y, z): counter-clockwise
+    half = joint['wid'] / 2 + grow
+    solid = m3.Manifold.extrude(m3.CrossSection([ring]), 2 * half).translate([0, 0, -half])
+    # the section's axes (y, z, x) to the key's local x, y, z
+    return solid.transform([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0]]).transform(BOARD_KEYS[joint['A']]['T'][:3, :4])
+
+
+def without_s_necks(pieces):
+    for joint in S_NECKS:
+        strip = s_neck_strip(joint)
+        for kid in (joint['A'], joint['B']):
+            pieces[kid] = shapely.make_valid(pieces[kid].difference(strip))
+    return pieces
+
+
+left_flat_pieces = without_s_necks(layout_pieces(well_layout, thumb_layout))
+right_flat_pieces = without_s_necks(right_pieces_in_left_layout()) if BOARD_UNION else {}
 flat_pieces = {}
 for kid, piece in left_flat_pieces.items():
     right_piece = [right_flat_pieces[kid]] if kid in right_flat_pieces else []

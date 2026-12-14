@@ -152,6 +152,8 @@ LAYOUT = {
     'roll_c5': ('ROLL_C5', 10.0, (4, 10.5)),  # more, with roll_c4 8, curl_c5 14 and curl_c2_c3 10: c5's or c6's rows touch
     'c6_counter_roll': ('C6_COUNTER', 10.0, (8.5, 20)),  # less: c5 and c6 may differ by less than a step (1 mm)
     'pinky_stagger': ('PINKY_STAGGER', 0.0, (-2, 6)),
+    # at most level with c2r0, which depends on the curls and the stagger: shape.py refuses more
+    'pinky_number_row_back': ('PINKY_NUMBER_ROW_BACK', 0.0, (0, 21.88)),
     'thumb_key_size': ('THUMB_SIZE', 1.25, (1, 1.5)),
     'thumb_spacing': ('THUMB_SPACING', 1.0, (1, 4)),
     'thumb_curve': ('THUMB_CURVE', 5.0, (0, 8)),
@@ -641,9 +643,12 @@ def layout_env(cfg):
 
 
 def layout_used():
-    """The settings that the files the build reads were made with: layout_env when they were made."""
+    """The settings that the files the build reads were made with: layout_env when they were made. A setting that is
+    not in the file came later, and the files have its default.
+    """
     with open(LAYOUT_USED) as f:
-        return json.load(f)
+        used = json.load(f)
+    return {**{variable: repr(float(default)) for variable, default, _ in LAYOUT.values()}, **used}
 
 
 def layout_applied(cfg):

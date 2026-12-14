@@ -119,6 +119,8 @@ roll_c4 = 5.0             # deg  sideways tilt of column c4 into the well
 roll_c5 = 10.0            # deg  the same for c5
 c6_counter_roll = 10.0    # deg  how much of c5's tilt is taken back for c6
 pinky_stagger = 0.0       # mm   how much further c0 and c1 sit towards you (below 0: away from you)
+pinky_number_row_back = 0.0  # mm   how far c0r0 and c1r0 move straight back, at most until level with c2r0; the
+                          #      case between them and c0r1 / c1r1 becomes a bridge. inputs says which values work
 thumb_key_size = 1.25     # u    length of the three lower thumb keys: 1, 1.25 or 1.5. Buy 6 keycaps of that size
 thumb_spacing = 1.0       # mm   gap between the holders of those keys
 thumb_curve = 5.0         # deg  how much more each of them slopes down to the inner side than the one before

@@ -1,8 +1,9 @@
 """shape.py OUT.json: shape the columns of the measured base layout (base_keyframes.json).
 
 In order: the pinky columns c0 and c1 slide toward the user; the top rows of some columns curl up;
-c4 and c5 roll into the well; and the inner column c6 rolls along, is set to c5's plane, and moves
-away from c5 if it came too close.
+c4 and c5 roll into the well; the inner column c6 rolls along, is set to c5's plane, and moves
+away from c5 if it came too close; and the pinky number-row keys c0r0 and c1r0 may move straight back.
+Stops if they would go past c2r0.
 
 Environment, in degrees (odyssey.toml [layout] sets them):
   CURL_C0C1, CURL_C2C3, CURL_C4, CURL_C5    curl: half of it at each gap between the rows 2, 1 and 0
@@ -10,6 +11,8 @@ Environment, in degrees (odyssey.toml [layout] sets them):
   C6_COUNTER                     how much of c5's roll c6 takes back
 and in mm:
   PINKY_STAGGER                  how much further the pinky columns slide
+  PINKY_NUMBER_ROW_BACK          how far c0r0 and c1r0 move straight back (level, along their column), at most
+                                 until one is level with c2r0
 """
 
 import json
@@ -42,6 +45,7 @@ ROLL = {4: setting('ROLL_C4', 5.0), 5: setting('ROLL_C5', 10.0)}
 C6_COUNTER = setting('C6_COUNTER', 10.0)
 # The pinky slides until the top rim of c1r1 is this far above the bottom rim of c2r1, mm
 PINKY_RIM_OFFSET = 1.5 - setting('PINKY_STAGGER', 0.0)
+NUMBER_ROW_BACK = setting('PINKY_NUMBER_ROW_BACK', 0.0)  # mm c0r0 and c1r0 move straight back
 # c6 moves along c5's normal, but with this share of its y: all of it closes c6's rows, none of it
 # brings c6r0 too close to c5r0
 C6_LIFT_Y_SHARE = 0.5
@@ -215,6 +219,37 @@ def solve_pinky_shift(base):
     return (low + high) / 2
 
 
+def back_direction(frames):
+    """Straight back along the pinky columns: level, square to the x of c0r0 and c1r0 seen from above. Both keys
+    move the same way, so they stay as far apart as they were.
+    """
+    across = frames['c0r0'][:2, 0] + frames['c1r0'][:2, 0]
+    direction = np.array([-across[1], across[0], 0.0])
+    return direction / np.linalg.norm(direction)
+
+
+def number_row_back_limit(frames):
+    """How far c0r0 and c1r0 can move back before one of them is level with c2r0."""
+    target = frames['c2r0'][:3, 3]
+    return min((target - frames[name(column, 0)][:3, 3]) @ back_direction(frames) for column in (0, 1))
+
+
+def move_number_row_back(frames, distance):
+    """Move c0r0 and c1r0 back, keeping their tilt and height. Stops if one would go past c2r0."""
+    limit = number_row_back_limit(frames)
+    if distance > limit:
+        sys.exit(
+            'layout: pinky_number_row_back is %g, but must be at most %.2f with pinky_stagger %g, curl_c0_c1 %g and'
+            ' curl_c2_c3 %g: c0r0 or c1r0 would go past c2r0'
+            % (distance, math.floor(limit * 100) / 100, setting('PINKY_STAGGER', 0.0), CURL[0], CURL[2])
+        )
+    move = distance * back_direction(frames)
+    for column in (0, 1):
+        key = name(column, 0)
+        frames[key] = frames[key].copy()
+        frames[key][:3, 3] += move
+
+
 # ---------------------------------------------------------------- main
 def main():
     target = sys.argv[1]
@@ -223,6 +258,8 @@ def main():
     base = {key['id']: np.array(key['matrix']) for key in layout['keys']}
     frames = shaped(base, solve_pinky_shift(base))
     clear_c6(frames)
+    if NUMBER_ROW_BACK > NEGLIGIBLE:
+        move_number_row_back(frames, NUMBER_ROW_BACK)
     moved = [key for key in frames if np.abs(frames[key] - base[key]).max() > 1e-7]
 
     for key in layout['keys']:

@@ -20,8 +20,7 @@ A segment is one straight edge of an opening. It is a dict:
 
 Takes:    the openings, also with the straight c6 edges, the step walls and the back of the number row (03); the
           keys.
-Provides: plate_z, nearest                   a plate's height at a plan point; the key nearest to a
-                                             point
+Provides: nearest                            the key nearest to a point
           back_lip_z(x)                      the back lip's height
           back_lip_end_x, back_lip_end_z, back_lip_end_slope
                                              its inner end
@@ -64,12 +63,6 @@ THUMB_KEYS = [KEY[i] for i in sorted(THUMB_IDS)]
 
 
 # ---------------------------------------------------------------- keys
-def plate_z(key, p):
-    """Height of a key's plate, extended as a plane, at a point seen from above."""
-    n, c = key['M'][:3, 2], key['M'][:3, 3]
-    return c[2] - (n[0] * (p[0] - c[0]) + n[1] * (p[1] - c[1])) / n[2]
-
-
 def nearest(keys, p):
     return min(keys, key=lambda key: CAP_OUTLINES[key['id']].distance(Point(p)))
 
@@ -313,8 +306,8 @@ def straight_segments(boundary, main):
         normal = np.array([d[1], -d[0]])
         s = dict(index=i, start=a, end=b, direction=d, normal=normal, length=lengths[i])
         s['keys'], s['own'] = keys_beside(s, main)
-        s['is_back'] = main and any(
-            key['id'] in NUMBER_ROW_IDS and s['normal'] @ unit(key['M'][:2, 1]) > 0.8
+        s['is_back'] = main and any(  # behind the key: in front, it is the pinky bridge's edge (stage 03)
+            key['id'] in NUMBER_ROW_IDS and s['normal'] @ unit(key['M'][:2, 1]) > 0.8 and local_y(key, a) > 0
             for key in s['keys']
         )
         segments.append(s)

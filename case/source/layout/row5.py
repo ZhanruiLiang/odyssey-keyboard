@@ -18,8 +18,8 @@ from envelopes import KeySolids, far_enough  # noqa: E402
 
 BASE_NUDGE = [0, 0, 0.5, 2.2, 0]  # mm in x, by column: the 5-row model moved its bottom keys by this much, which is undone
 OPTIONS = {  # by column: the options of odyssey.toml [layout] that move its keys
-    0: ('curl_c0_c1', 'pinky_stagger'),
-    1: ('curl_c0_c1', 'pinky_stagger'),
+    0: ('curl_c0_c1', 'pinky_stagger', 'pinky_number_row_back'),
+    1: ('curl_c0_c1', 'pinky_stagger', 'pinky_number_row_back'),
     2: ('curl_c2_c3',),
     3: ('curl_c2_c3',),
     4: ('curl_c4', 'roll_c4'),

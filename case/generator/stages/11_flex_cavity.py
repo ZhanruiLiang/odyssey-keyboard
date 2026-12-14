@@ -5,7 +5,7 @@ are the switch's socket (1.85 mm), smaller parts, and the switch's pins (2.7 mm)
 
 A board needs space (its "room") for:
   pieces      each key's piece of board, with its parts
-  bends       the places where two pieces meet
+  bends       the places where two pieces meet, and the S-necks that hang free between two (stage 02)
   connectors  the cable connectors, and their solder joints on the other side
   lips        ledges on the board's edge. Clips hold some of them (stage 14), and others lie in
               pockets. Hooks also hold the thumb board's back edge (stage 14).
@@ -68,6 +68,9 @@ for i, a in enumerate(piece_ids):
             dict(a=a, b=b, m=bend_hull(a, b, contact), part=bend_hull(a, b, contact, grown=False))
             for contact in contacts(a, b)
         ]
+board_bends += [  # the S-necks hang free: their own solids
+    dict(a=joint['A'], b=joint['B'], m=s_neck_solid(joint, FLEX_CLEARANCE), part=s_neck_solid(joint)) for joint in S_NECKS
+]
 
 # ---------------------------------------------------------------- connectors (listed in stage 03)
 connector_rooms = [(c.name, c.kid, connector_room(c)) for c in connectors]

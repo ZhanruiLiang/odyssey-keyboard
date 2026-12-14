@@ -93,7 +93,8 @@ def socket_under(kid, island, inset=0.3):
 
 def overlap_with_case(pieces, layouts):
     """How much of one half's boards is inside the case, as volumes."""
-    boards = m3.Manifold.batch_boolean([exact_board(kid, pieces) for kid in pieces], m3.OpType.Add)
+    necks = [s_neck_solid(joint) for joint in S_NECKS]  # the same on both halves
+    boards = m3.Manifold.batch_boolean([exact_board(kid, pieces) for kid in pieces] + necks, m3.OpType.Add)
     islands = {}
     for kid in pieces:
         layout = next(lay for lay in layouts if kid in lay['keys'])

@@ -6,7 +6,7 @@ The board is flat, but bends to follow the curved key well. So it is cut into is
 each key, parallel to the key's plate and 5 mm below it. Narrow joints connect them and do the
 bending:
 
-  neck     between two keys in a column
+  neck     between two keys in a column; an S-neck where one key lies below the other's plane
   bridge   a short link between two columns at nearly the same height: c0 to c1, c1 to c2, c4 to c5
   loop     a U in front of the bottom row, for columns at different heights: c2 to c3, c3 to c4
   arm      an L from c6 to c5
@@ -15,8 +15,11 @@ In front of c2 and c3 is a strip for the connectors J1 and J2. It belongs to the
 a piece called the spine connects them.
 
 To find the flat shape, the islands are unfolded one after the other, starting from c5r3. At a neck,
-two islands unfold exactly. At the other joints one may end up higher than the other, so the joint
-bends into an S.
+two islands unfold exactly about the line where their planes meet. At the other joints one may end up
+higher than the other, so the joint bends into an S. So does a neck whose line lies outside the gap
+between its islands (pinky_number_row_back moves c0r0 and c1r0 back and below their column's arc):
+it gets the length of its flattest S, two arcs and a straight piece, and the layout file has that
+curve.
 
 Flat coordinates, in mm: x to the right, y to the back ("north"), seen from the keycaps. KiCad's y
 is the other way round.
@@ -55,6 +58,7 @@ from flex_layout import (  # noqa: E402
     dihedral,
     flat_angle,
     float_points,
+    hinge_point,
     make_outline,
     pcb_frame,
     position_in,
@@ -110,6 +114,10 @@ LIP_CLEARANCE = 0.5  # gap from a lip to anything else
 
 C6_STEP = 0.05  # c6 is moved away from c5 in steps of this
 KAPPA_MAX = 0.06  # the tightest bend allowed, rad/mm: about 14 degrees over 4.2 mm
+S_ARC_MAX = math.pi / 2  # an arc of an S-neck turns at most this much
+S_STEP = 0.5  # mm between the points of an S-neck's curve in the layout file
+NUMBER_ROW = ('c0r0', 'c1r0')  # the keys that pinky_number_row_back moves back
+NUMBER_ROW_LEVEL = 'c2r0'  # ... at most until they are level with this one
 
 
 def key_id(column, row):
@@ -229,7 +237,29 @@ class KeyTree:
         return info
 
     def add_neck(self, a, b):
-        self.joints.append(Joint('neck', a, b, self.attach(a, b)))
+        bend = s_neck(self.frames[a], self.frames[b])
+        info = self.attach(a, b) if bend is None else self.attach_s_neck(a, b, bend)
+        self.joints.append(Joint('neck', a, b, info))
+
+    def attach_s_neck(self, a, b, bend):
+        """Lay key b flat beside a, so far that the neck between them is as long as its S."""
+        frame_a, frame_b = self.frames[a], self.frames[b]
+        start = frame_a @ np.array([0.0, bend.y_a, 0, 1])
+        end = frame_b @ np.array([0.0, bend.y_b, 0, 1])
+        unfolded = unfold(frame_a, frame_b, (start[:3] + end[:3]) / 2)
+        reach = (unfolded @ np.array([0.0, bend.y_b, 0, 1]))[:2] - (0.0, bend.y_a)
+        distance = float(np.linalg.norm(reach))
+        offset = unfolded[:2, 3] + (bend.length - distance) * reach / distance
+        self.poses[b] = self.poses[a].compose(flat_angle(unfolded), offset)
+        return {
+            'h': float(unfolded[2, 3]),
+            'dihedral': dihedral(frame_a, frame_b),
+            'kappa': bend.kappa,
+            'bend': math.degrees(max(abs(bend.arcs[0]), abs(bend.arcs[2]))),
+            'L': bend.length,
+            'wid': NECK_WIDTH,
+            'curve': bend.points(),
+        }
 
     def add_column(self, column, start_row):
         """Lay the rest of a column flat, starting from a key that is placed already."""
@@ -280,6 +310,201 @@ class KeyTree:
                 key_pose.offset = key_pose.offset + C6_STEP * outwards
 
 
+# ---------------------------------------------------------------- S-necks
+@dataclass
+class SNeck:
+    """The flattest S of a neck, in the cross-section of its column: u along the neck from key a's edge,
+    v up from a's plane. Two arcs of the same radius, with a straight piece between them.
+    """
+
+    north: float  # +1 if key b is behind key a, else -1
+    y_a: float  # the neck's ends, in the y of a and of b
+    y_b: float
+    kappa: float  # 1 / the arcs' radius
+    arcs: tuple  # the first arc's turn (radians, + up), the straight piece's length, the second arc's turn
+
+    @property
+    def length(self):
+        first, straight, second = self.arcs
+        return float((abs(first) + abs(second)) / self.kappa + straight)
+
+    def points(self):
+        """The curve's middle line, every S_STEP mm, as y, z in the axes of key a."""
+        first, straight, second = self.arcs
+        pieces = [(first / self.kappa, math.copysign(self.kappa, first)), (straight, 0.0)]
+        pieces.append((second / self.kappa, math.copysign(self.kappa, second)))
+        u, v, heading = 0.0, 0.0, 0.0
+        points = [(u, v)]
+        for length, kappa in pieces:
+            steps = max(int(math.ceil(abs(length) / S_STEP)), 1)
+            for _ in range(steps):
+                ds = abs(length) / steps
+                turn = kappa * ds
+                chord = ds if turn == 0 else 2 * math.sin(turn / 2) / kappa
+                u += chord * math.cos(heading + turn / 2)
+                v += chord * math.sin(heading + turn / 2)
+                heading += turn
+                points.append((u, v))
+        return [[self.y_a + self.north * u, v] for u, v in points]
+
+
+def two_arc_curves(end, turn, radius):
+    """The curves from (0, 0), heading along u, to `end`, heading at the angle `turn`: an arc, a straight
+    piece and an arc, both arcs of this radius and turning at most S_ARC_MAX. As (first arc, straight
+    piece, second arc), the arcs' turns signed.
+    """
+    curves = []
+    for first in (1.0, -1.0):
+        for second in (1.0, -1.0):
+            centre_a = np.array([0.0, first * radius])
+            centre_b = end + second * radius * np.array([-math.sin(turn), math.cos(turn)])
+            between = centre_b - centre_a
+            distance = float(np.linalg.norm(between))
+            heading = math.atan2(between[1], between[0])
+            if first == second:
+                straight = distance
+            elif distance >= 2 * radius:
+                straight = math.sqrt(distance * distance - 4 * radius * radius)
+                heading += first * math.atan2(2 * radius, straight)
+            else:
+                continue
+            arc_a = (first * heading) % (2 * math.pi)
+            arc_b = (second * (turn - heading)) % (2 * math.pi)
+            if arc_a <= S_ARC_MAX and arc_b <= S_ARC_MAX:
+                curves.append((first * arc_a, straight, second * arc_b))
+    return curves
+
+
+def flattest_s(end, turn):
+    """The two-arc curve to `end` and `turn` whose arcs bend the least: kappa, arcs. kappa is inf if even
+    a radius of 1 mm can't get there.
+    """
+    low, high = 0.0, 1.0
+    curves = two_arc_curves(end, turn, 1 / high)
+    if curves:
+        for _ in range(40):
+            middle = (low + high) / 2
+            if two_arc_curves(end, turn, 1 / middle):
+                high = middle
+            else:
+                low = middle
+        radius = 1 / high
+        arcs = min(two_arc_curves(end, turn, radius), key=lambda c: (abs(c[0]) + abs(c[2])) * radius + c[1])
+    else:
+        high, arcs = math.inf, (0.0, 0.0, 0.0)
+    return high, arcs
+
+
+def flattest_neck(frame_a, frame_b):
+    """The flattest S (or C) of the neck between two keys of a column."""
+    north = 1.0 if position_in(frame_a, frame_b)[1] > 0 else -1.0
+    y_a, y_b = (ISLAND_NORTH, ISLAND_SOUTH) if north > 0 else (ISLAND_SOUTH, ISLAND_NORTH)
+    to_a = np.linalg.inv(frame_a)
+    end = to_a @ frame_b @ np.array([0.0, y_b, 0, 1])
+    heading = to_a[:3, :3] @ frame_b[:3, 1] * north
+    target = np.array([north * (end[1] - y_a), end[2]])
+    kappa, arcs = flattest_s(target, math.atan2(heading[2], north * heading[1]))
+    return SNeck(north, y_a, y_b, kappa, arcs)
+
+
+def s_neck(frame_a, frame_b):
+    """The flattest S of the neck between two keys of a column, or None if it bends into a C: where
+    the line where the two planes meet lies in the gap between the islands. Else one island lies below
+    the other's plane, and unfolding about that line would make the neck too short, or negative.
+    """
+    bend = flattest_neck(frame_a, frame_b)
+    start = (frame_a @ np.array([0.0, bend.y_a, 0, 1]))[:3]
+    end = (frame_b @ np.array([0.0, bend.y_b, 0, 1]))[:3]
+    hinge = hinge_point(frame_a, frame_b)
+    along_a, along_b = frame_a[:3, 1] * bend.north, frame_b[:3, 1] * bend.north
+    in_gap = (hinge - start) @ along_a >= 0 and (end - hinge) @ along_b >= 0
+    return None if in_gap else bend
+
+
+# ---------------------------------------------------------------- the number row of the pinky
+def number_row_kappa(frames, key):
+    """How tightly the neck from the key in front of a number-row key bends, at least (rad/mm)."""
+    column = int(key[1])
+    return flattest_neck(frames[key_id(column, 1)], frames[key]).kappa
+
+
+def back_direction(frames):
+    """Straight back along the pinky columns, level: as case/source/layout/shape.py moves the number row."""
+    across = frames['c0r0'][:2, 0] + frames['c1r0'][:2, 0]
+    direction = np.array([-across[1], across[0], 0.0])
+    return direction / np.linalg.norm(direction)
+
+
+def number_row_moved(frames, distance):
+    """The frames with the number row moved back by this much more (or less, if negative)."""
+    moved = dict(frames)
+    for key in NUMBER_ROW:
+        moved[key] = frames[key].copy()
+        moved[key][:3, 3] += distance * back_direction(frames)
+    return moved
+
+
+def number_row_limit(plates, back):
+    """How far back the number row can go before it is level with NUMBER_ROW_LEVEL, as shape.py measures it: on
+    the plates' frames (the keys' own, not the boards').
+    """
+    start = number_row_moved(plates, -back)
+    level = plates[NUMBER_ROW_LEVEL][:3, 3]
+    return min((level - start[key][:3, 3]) @ back_direction(start) for key in NUMBER_ROW)
+
+
+def number_row_ranges(frames, back, limit, step=0.1):
+    """The ranges of pinky_number_row_back, from 0 to limit, that the board can bend to. frames: those of the
+    board under the keys when it is `back`.
+    """
+    start = number_row_moved(frames, -back)
+    ranges = []
+    for distance in np.append(np.arange(0.0, limit, step), limit):
+        moved = number_row_moved(start, distance)
+        if max(number_row_kappa(moved, key) for key in NUMBER_ROW) <= KAPPA_MAX:
+            if ranges and ranges[-1][1] >= distance - step - 1e-9:
+                ranges[-1][1] = distance
+            else:
+                ranges.append([distance, distance])
+    return ranges
+
+
+def check_number_row(frames):
+    """The necks to c0r0 and c1r0 bend too tightly: pinky_number_row_back takes them off their column's arc."""
+    for key in NUMBER_ROW:
+        kappa = number_row_kappa(frames, key)
+        if kappa > KAPPA_MAX:
+            yield (
+                f'the board between {key_id(int(key[1]), 1)} and {key} bends to a radius of {1 / kappa:.1f} mm, but'
+                f' {1 / KAPPA_MAX:.1f} is the least: change pinky_number_row_back, or raise pinky_stagger or lower'
+                ' curl_c0_c1 (python tools/assets.py inputs says which values work)'
+            )
+
+
+def number_row_problems(keyframes, back, stagger, curl):
+    """For tools/assets.py inputs, in about a second, from keyframes.json: what is wrong with the board under
+    the pinky's number row (pinky_number_row_back, pinky_stagger and curl_c0_c1 as they are set).
+    """
+    with open(keyframes) as f:
+        keys = json.load(f)['keys']
+    plates = {key['id']: np.array(key['matrix'], float) for key in keys}
+    frames = {key: pcb_frame(plate, 'L') for key, plate in plates.items()}
+    worst = max(NUMBER_ROW, key=lambda key: number_row_kappa(frames, key))
+    kappa = number_row_kappa(frames, worst)
+    problems = []
+    if kappa > KAPPA_MAX:
+        limit = number_row_limit(plates, back)
+        ranges = number_row_ranges(frames, back, limit)
+        allowed = ' or '.join(f'{a:.1f} to {math.floor(b * 10 + 1e-6) / 10:.1f}' for a, b in ranges) or 'nothing'
+        problems.append(
+            f'pinky_number_row_back {back:g} bends the key-well board between {key_id(int(worst[1]), 1)} and'
+            f' {worst} to a radius of {1 / kappa:.1f} mm, but {1 / KAPPA_MAX:.1f} mm is the least. With'
+            f' pinky_stagger {stagger:g} and curl_c0_c1 {curl:g} it may be {allowed} (at {limit:.2f} the number'
+            ' row is level with c2r0); a higher pinky_stagger or a lower curl_c0_c1 allows more'
+        )
+    return problems
+
+
 # ---------------------------------------------------------------- joint shapes
 def shape_neck(tree, joint):
     """A neck: a strip straight from one island to the next in its column."""
@@ -295,7 +520,7 @@ def shape_neck(tree, joint):
         pose_b([(half, y_b - inwards), (-half, y_b - inwards)]),
     ]
     gap = float(np.linalg.norm(pose_a([(0, y_a)])[0] - pose_b([(0, y_b)])[0]))
-    kappa = math.radians(joint.info['dihedral']) / max(gap, 0.1)
+    kappa = joint.info.get('kappa', math.radians(joint.info['dihedral']) / max(gap, 0.1))  # S-necks have theirs
     joint.info.update(gap=gap, kappa=kappa)
     joint.shape = Polygon(points).convex_hull
 
@@ -663,6 +888,7 @@ def build(side):
         *check_lips(tree, islands, strip, lips),
         *check_strip(tree, islands, strip),
         *check_outline(outline),
+        *check_number_row(tree.frames),
     ]
     document = layout_document(side, tree, strip, lips, outline_rings, problems)
     with open(os.path.join(HERE, f'layout_{side}.json'), 'w') as f:

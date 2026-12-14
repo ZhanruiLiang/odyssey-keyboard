@@ -32,6 +32,7 @@ Provides: rim_points, rim_z, rim_tree  the rim: points every rim_step, heights, 
                                        lifted onto the palm
           outline_points, outline_z    points along the outline, and the top's height there
           palm_height(x, y)            the palm's height
+          pinky_bridge_z(x, y)         the height of the pinky bridge's top (stage 03)
           SHELF_PLANE                  the shelf's plane, raised beside high upper thumb keys, now with the tilt of the
                                        raised sides
           palm_spots                   x, y of the three points whose heights are settings
@@ -638,6 +639,60 @@ def flank(points, z):
 rim_z = flank(rim_points, rim_z_by_rule)
 
 
+# ---------------------------------------------------------------- the pinky bridge's heights
+# With the pinky bridge (stage 03) the bridge's top is one height, pinky_bridge_z: its lips (here) and its top (held,
+# stage 07) take it. Along each pinky column it is the column's arc (stage 03), from r1's lip to where it ends under
+# r0's cap. Between the centres of c0 and c1 it goes from c0's arc to c1's, its knots there rounded as a lip's. Across
+# the gap the lip along c0's outer side is the bridge. In front of and behind the gap it keeps its own heights, raised
+# (or lowered) by its step to the bridge at the gap's end, the step fading out smoothly over the length of r0's side.
+def arc_z(arc, x, at_y):
+    """Column arc's height at (x, y): its ends follow r1's and r0's plates across x, the same arc between them."""
+    shift_a = plate_z(arc['r1'], np.array([x, np.full_like(x, arc['y_a'])])) - plate_z(arc['r1'], (arc['x'], arc['y_a']))
+    shift_b = plate_edge_z(arc['r0'], -(19 * arc['r0']['u'] - 1) / 2, x) - plate_edge_z(
+        arc['r0'], -(19 * arc['r0']['u'] - 1) / 2, arc['x']
+    )
+    t = np.clip((at_y - arc['y_a']) / (arc['y_b'] - arc['y_a']), 0, 1)
+    y = arc['y_a'] + t * (arc['y_b'] - arc['y_a'])
+    z = arc['centre'][1] - np.sqrt(arc['radius'] ** 2 - (y - arc['centre'][0]) ** 2)
+    return z + shift_a + t * (shift_b - shift_a)
+
+
+def pinky_bridge_z(x, at_y):
+    """Height of the bridge's top."""
+    x, at_y = np.broadcast_arrays(np.asarray(x, float), np.asarray(at_y, float))
+    c0, c1 = PINKY_ARCS
+    share = (
+        smoothstep_integral(x, c0['x'] - KNOT_ROUND, 2 * KNOT_ROUND)
+        - smoothstep_integral(x, c1['x'] - KNOT_ROUND, 2 * KNOT_ROUND)
+    ) / (c1['x'] - c0['x'])
+    return arc_z(c0, x, at_y) + share * (arc_z(c1, x, at_y) - arc_z(c0, x, at_y))
+
+
+def pinky_side():
+    """The gap that the bridge makes in the lip along c0's outer side, and that lip's heights in front of and behind
+    it, eased onto the bridge's.
+    """
+    on_bridge = shapely.distance(PINKY_BRIDGE.boundary, shapely.points(rim_points)) < 0.5
+    along_side = (rim_points[:, 0] < main_opening.bounds[0] + 1.5) & ~on_bridge
+    side = np.nonzero(along_side)[0]
+    side = side[np.argsort(rim_points[side, 1])]
+    y, z = rim_points[side, 1], rim_z[side]
+    gap = int(np.argmax(np.diff(y)))
+    gap_y0, gap_y1, fade = y[gap], y[gap + 1], y[-1] - y[gap + 1]
+    outer_x = PINKY_BRIDGE.bounds[0]
+    to_front = float(pinky_bridge_z(outer_x, gap_y0)) - z[gap]
+    to_back = float(pinky_bridge_z(outer_x, gap_y1)) - z[gap + 1]
+    at_y = rim_points[:, 1]
+    step = np.where(at_y < (gap_y0 + gap_y1) / 2, to_front, to_back)
+    eased = rim_z + step * (1 - smoothstep(np.clip(np.maximum(gap_y0 - at_y, at_y - gap_y1) / fade, 0, 1)))
+    return on_bridge, gap_y0, gap_y1, np.where(along_side, eased, rim_z)
+
+
+if PINKY_BRIDGE is not None:
+    on_bridge, pinky_gap_y0, pinky_gap_y1, rim_z = pinky_side()
+    rim_z = np.where(on_bridge, pinky_bridge_z(*rim_points.T), rim_z)
+
+
 # ---------------------------------------------------------------- the inner front: the fill
 # The fill is solved on a grid. Around it, heights are fixed to those of the palm. Inside the thumb
 # opening, where there is no palm, they are the palm's mirrored across the edge. At the outline
@@ -780,7 +835,10 @@ def pinky_outline_height(points, palm):
     """
     y = points[:, 1]
     fade = np.clip((back_pinky_y - y) / setting('DROPFADE', 25), 0, 1)
-    rim = rim_z[rim_tree.query(points)[1]] - setting('DROP', 6) * fade**2 * (3 - 2 * fade)
+    rim = rim_z[rim_tree.query(points)[1]]
+    if PINKY_BRIDGE is not None:  # beside the bridge, its height at its outer end
+        rim = np.where((y > pinky_gap_y0) & (y < pinky_gap_y1), pinky_bridge_z(PINKY_BRIDGE.bounds[0], y), rim)
+    rim = rim - setting('DROP', 6) * fade**2 * (3 - 2 * fade)
     palm_share = smoothstep(np.clip((CREST_Y + PINKY_BLEND - y) / PINKY_BLEND, 0, 1))
     return rim + palm_share * (palm - rim)
 
