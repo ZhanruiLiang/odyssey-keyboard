@@ -811,15 +811,31 @@ def straighten_band(S, least):
         line_above_bendable = np.c_[-np.ones(len(well)), -t_well, np.zeros((len(well), n))]
 
         def highest_line(least, bend):
-            # least: the line must be at least this high; bend: and within FACE_BEND of the parts
+            # least: the line must be at least this high; bend: and within FACE_BEND of the parts.
+            # Often many lines reach as high (in a short band any line between the target and the upper limit
+            # does): of those, the least tilted, and of those the lowest. Any other would be the solver's chance
+            # pick, and a tilt carries on into the back end's stations.
             rows = len(well) if bend else 0
-            return linprog(
-                np.r_[0.0, 0.0, -np.ones(n)],
-                A_ub=np.r_[below_line, line_below_upper, -line_below_upper[: len(least)], line_above_bendable[:rows]],
-                b_ub=np.r_[np.zeros(n), upper, -least, -bendable[:rows]],
-                bounds=[(None, None), (-max_tilt, max_tilt)] + [(None, value) for value in target],
-                method='highs',
-            )
+            A_ub = np.r_[below_line, line_below_upper, -line_below_upper[: len(least)], line_above_bendable[:rows]]
+            b_ub = np.r_[np.zeros(n), upper, -least, -bendable[:rows]]
+            bounds = [(None, None), (-max_tilt, max_tilt)] + [(None, value) for value in target]
+            highest = np.r_[0.0, 0.0, -np.ones(n)]
+            fit = linprog(highest, A_ub=A_ub, b_ub=b_ub, bounds=bounds, method='highs')
+            if fit.success:
+                # as high as that, with one more variable, at least |tilt|; each objective keeps the one before's best
+                tilt_row = np.r_[0.0, 1.0, np.zeros(n)]
+                extra = [np.r_[tilt_row, -1.0], np.r_[-tilt_row, -1.0], np.r_[highest, 0.0]]
+                A_ub = np.r_[np.c_[A_ub, np.zeros(len(A_ub))], extra]
+                b_ub = np.r_[b_ub, 0.0, 0.0, fit.fun]
+                for objective in (np.r_[0.0 * tilt_row, 1.0], np.r_[1.0, np.zeros(n + 2)]):
+                    tied = linprog(objective, A_ub=A_ub, b_ub=b_ub, bounds=bounds + [(0.0, None)], method='highs')
+                    if not tied.success:
+                        break
+                    # a line that differs only by rounding is the same line: keep the one before
+                    if np.max(np.abs(tied.x[:2] - fit.x[:2])) > 1e-9:
+                        fit = tied
+                    A_ub, b_ub = np.r_[A_ub, [objective]], np.r_[b_ub, tied.fun]
+            return fit
 
         def best_line(bend):
             fit = highest_line(np.zeros(0), bend)
