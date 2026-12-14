@@ -970,8 +970,12 @@ def find_pinky_arch():
 pinky_y, pinky_above = find_pinky_arch()
 
 
+def pinky_lift(y):
+    return np.interp(y, pinky_y, pinky_above)
+
+
 def pinky_side_lift(x, y):
-    return np.where(x < on_pinky_lip_x, np.interp(y, pinky_y, pinky_above), 0)
+    return np.where(x < on_pinky_lip_x, pinky_lift(y), 0)
 
 
 def thumb_side_share(points):
@@ -1021,3 +1025,15 @@ def palm_height(x, y, plain=False):
 SHELF_PLANE = SHELF_PLANE + np.array([SHELF_TILT * shelf_level_y, 0, -SHELF_TILT])
 rim_z = rim_z + rim_lift(rim_points, rim_z)
 outline_z = outline_z + outline_lift(outline_points)
+
+
+# The pinky bridge rises with the lip beside it: each column's arc starts from r1's lip raised by the lip's lift there.
+# It still ends where it did, CAP_CLEARANCE from r0's pressed cap, with the column's radius between.
+def lifted_arc(arc):
+    a = arc['a'] + float(pinky_lift(arc['y_a']))
+    return {**arc, 'a': a, 'centre': arc_centre((arc['y_a'], a), (arc['y_b'], arc['b']), arc['radius'])}
+
+
+if PINKY_BRIDGE is not None:
+    PINKY_ARCS = tuple(lifted_arc(arc) for arc in PINKY_ARCS)
+    rim_z = np.where(on_bridge, pinky_bridge_z(*rim_points.T), rim_z)

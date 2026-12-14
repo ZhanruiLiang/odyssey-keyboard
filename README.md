@@ -480,11 +480,12 @@ degrees.
 | `pinky_stagger`         | 0       | -2 to 6    | How much further, in mm, `c0` and `c1` sit towards you, along their arc. Below 0 they move away from you                                                          |
 | `pinky_number_row_back` | 0       | 0 to 21.88 | How far, in mm, the number-row keys of `c0` and `c1` move straight back, keeping their tilt and height. At most until one of them is level with `c2r0`: see below |
 
-With `pinky_number_row_back`, the case between rows 1 and 0 of `c0` and `c1` becomes a bridge: a strip of the top
-that rises along the arc of the columns from the edge in front of it, goes on under the number-row keycaps until it is
-1 mm from them when pressed, and drops into their opening. Towards `c2` it ends in a straight wall, and the outer edge
-of the case follows it. Until there is room for a top at least 1 mm wide between the rounded edges, there is no bridge:
-the gap stays part of the opening, as between any two keys. The bridge starts at about 7.5 to 10.5 mm for most
+With `pinky_number_row_back`, the case between rows 1 and 0 of `c0` and `c1` becomes a bridge: a strip of the top that
+rises along the arc of the columns from the edge in front of it, goes on under the number-row keycaps until it is 1 mm
+from them when pressed, and drops into their opening. Its front rises with the side of the case beside it
+(`side_lift`), and its end under the keycaps stays where it is. Towards `c2` it ends in a straight wall, and the outer
+edge of the case follows it. Until there is room for a top at least 1 mm wide between the rounded edges, there is no
+bridge: the gap stays part of the opening, as between any two keys. The bridge starts at about 7.5 to 10.5 mm for most
 layouts, later with a large `curl_c0_c1` (14 mm at `pinky_stagger` 0 and `curl_c0_c1` 15, 18 mm at 3 and 20). At -2
 with 15 or 20, and at 0 with 20, there is none at all.
 
