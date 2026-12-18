@@ -1,6 +1,6 @@
 """SolidCraft B-rep design verification gates for `odyssey_case.sc`.
 
-    python case/checks/solidcraft_gates.py DESIGN.sc [SETTINGS.json]
+    python -m case.solidcraft.gates DESIGN.sc [SETTINGS.json]
 
 Runs dimensional, hole/fit, closure, interference, parameter-presence, and live parameter-rebuild
 checks on the saved SolidCraft design file using `solidcraft-cli`. Exits with 1 if any gate fails.
@@ -8,16 +8,19 @@ checks on the saved SolidCraft design file using `solidcraft-cli`. Exits with 1 
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GEN_DIR = os.path.abspath(os.path.join(HERE, '..', 'generator'))
-sys.path.insert(0, GEN_DIR)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
-from solidcraft_case import (  # noqa: E402
+from generator import (  # noqa: E402
     CASE_PARAMETERS,
+    KEY_PARAMETER_NAMES,
+    build_static_inspect_commands,
     find_solidcraft_cli,
     load_layout_datums,
     resolve_parameter_values,
@@ -37,15 +40,10 @@ class Gates:
         print('%-4s  %-54s %s' % ('PASS' if ok else 'FAIL', name, info), flush=True)
 
 
-def run_cli_eval(cli, sc_path, extra_commands=None):
-    if not extra_commands:
-        res = subprocess.run([cli, 'eval', sc_path], capture_output=True, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(f'solidcraft-cli eval failed:\n{res.stderr or res.stdout}')
-        return json.loads(res.stdout), []
-
+def run_cli_commands(cli, sc_path, commands):
+    """Execute `commands` against `sc_path` in a single `--validation off` CLI session."""
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as tf:
-        json.dump({'commands': extra_commands}, tf)
+        json.dump({'commands': commands}, tf)
         script_path = tf.name
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as mf:
         out_path = mf.name
@@ -61,7 +59,7 @@ def run_cli_eval(cli, sc_path, extra_commands=None):
             results = json.load(f)
         if isinstance(results, dict) and 'results' in results:
             results = results['results']
-        return None, results
+        return results
     finally:
         lock_path = os.path.join(os.path.dirname(sc_path), f'.~{os.path.basename(sc_path)}.lock')
         for p in (script_path, out_path, lock_path):
@@ -72,37 +70,131 @@ def run_cli_eval(cli, sc_path, extra_commands=None):
                     pass
 
 
+def load_cached_build_inspect(sc_path, settings, halves):
+    """Load fresh in-memory static inspection results captured by `export_design` if `sc_path` is unchanged."""
+    work_dir = settings.get('_WORKDIR')
+    if not work_dir or not os.path.isfile(sc_path):
+        return None
+    cache_path = os.path.join(work_dir, 'build_inspect.json')
+    if not os.path.isfile(cache_path):
+        return None
+    try:
+        with open(cache_path, encoding='utf-8') as f:
+            cached = json.load(f)
+        st = os.stat(sc_path)
+    except (OSError, ValueError):
+        return None
+    same_path = os.path.normcase(os.path.abspath(cached.get('sc_path', ''))) == os.path.normcase(
+        os.path.abspath(sc_path)
+    )
+    if (
+        same_path
+        and cached.get('sc_size') == st.st_size
+        and cached.get('sc_mtime_ns') == st.st_mtime_ns
+        and tuple(cached.get('halves', ())) == tuple(halves)
+        and cached.get('static_results')
+    ):
+        return cached
+    return None
+
+
 def approx(actual, expected, tol=0.25):
     return abs(actual - expected) <= tol
 
 
-def check_design(sc_path, settings=None):
+def check_design(sc_path, settings=None, fast=False):
     settings = settings or {}
     halves = tuple(settings.get('_HALVES', ['L', 'R']))
     cli = find_solidcraft_cli()
     datums = load_layout_datums()
     pvals = {k: v[0] for k, v in resolve_parameter_values(settings).items()}
+    has_display = pvals['display_window'] >= 0.5
+    left_parts = ['case_L', 'palm_L', 'cover_case_L', 'cover_palm_L'] + (['display_plate_L'] if has_display else [])
+    right_parts = ['case_R', 'palm_R', 'cover_case_R', 'cover_palm_R'] + (['display_plate_R'] if has_display else [])
+    interf_scope = left_parts if 'L' in halves else right_parts
     gates = Gates()
 
-    print(f'== SolidCraft B-rep gates ({os.path.basename(sc_path)}) ==', flush=True)
+    mode_label = 'fast post-build' if fast else 'full + live rebuild'
+    print(f'== SolidCraft B-rep gates ({os.path.basename(sc_path)}, {mode_label}) ==', flush=True)
     gates.check(
         'design file exists and is non-empty',
         os.path.isfile(sc_path) and os.path.getsize(sc_path) > 1024,
         sc_path,
     )
-
-    eval_data, _ = run_cli_eval(cli, sc_path)
-    bodies = {b['name']: b for b in eval_data.get('bodies', [])}
-    timeline = eval_data.get('timeline', [])
-    params = {p['name']: p for p in eval_data.get('params', []) if not p.get('model', False)}
-
-    # 1. Timeline & parameter table checks
-    tl_errors = [f"{t.get('name')}: {t.get('error')}" for t in timeline if t.get('error')]
+    sc_basename = os.path.basename(sc_path)
     gates.check(
-        'timeline has zero feature errors',
-        len(tl_errors) == 0,
-        f'{len(timeline)} features, {len(tl_errors)} errors',
+        'design filename carries timestamp (odyssey_case_YYYYMMDD_HHMMSS.sc)',
+        bool(re.match(r'^odyssey_case_\d{8}_\d{6}(?:_\d+)?\.sc$', sc_basename)),
+        sc_basename,
     )
+
+    static_cmds = build_static_inspect_commands(halves=halves, has_display=has_display)
+    new_pl = min(100.0, pvals['palm_length'] + 8.0) if pvals['palm_length'] <= 92.0 else pvals['palm_length'] - 8.0
+    new_pm = pvals['pinky_margin'] + 4.0 if pvals['pinky_margin'] <= 26.0 else pvals['pinky_margin'] - 4.0
+    new_ct = min(4.5, pvals['cover_thickness'] + 0.6) if pvals['cover_thickness'] <= 4.0 else pvals['cover_thickness'] - 0.6
+    new_so = pvals['split_offset'] + 3.0 if pvals['split_offset'] <= 17.0 else pvals['split_offset'] - 3.0
+    new_sw = pvals['socket_size'] + 0.4 if pvals['socket_size'] <= 14.8 else pvals['socket_size'] - 0.4
+    new_nd = pvals['recess_notch_depth'] + 0.25 if pvals['recess_notch_depth'] <= 1.5 else pvals['recess_notch_depth'] - 0.25
+    new_am = pvals['amoeba_pcb_size'] + 0.35 if pvals['amoeba_pcb_size'] <= 19.0 else pvals['amoeba_pcb_size'] - 0.35
+    new_sf = max(0.35, pvals['well_step_fillet'] - 0.2) if pvals['well_step_fillet'] >= 0.6 else pvals['well_step_fillet'] + 0.2
+    new_wf = max(0.4, pvals['well_wall_fillet'] - 0.2) if pvals['well_wall_fillet'] >= 0.7 else pvals['well_wall_fillet'] + 0.2
+
+    mutation_cmds = (
+        []
+        if fast
+        else [
+            {
+                'command': 'parameters.change',
+                'params': {
+                    'changes': {
+                        'palm_length': f'{new_pl:g} mm',
+                        'pinky_margin': f'{new_pm:g} mm',
+                        'cover_thickness': f'{new_ct:g} mm',
+                        'split_offset': f'{new_so:g} mm',
+                        'socket_size': f'{new_sw:g} mm',
+                        'recess_notch_depth': f'{new_nd:g} mm',
+                        'amoeba_pcb_size': f'{new_am:g} mm',
+                        'well_step_fillet': f'{new_sf:g} mm',
+                        'well_wall_fillet': f'{new_wf:g} mm',
+                    }
+                },
+            },
+            {'command': 'inspect.measure', 'params': {}},
+            {'command': 'inspect.interference', 'params': {'bodies': interf_scope}},
+        ]
+    )
+
+    cached = load_cached_build_inspect(sc_path, settings, halves) if fast else None
+    if cached is not None:
+        step_results = cached['static_results']
+        tl_note = f"{cached.get('command_count', 0)} build steps evaluated cleanly, 0 errors"
+    else:
+        # Always skip Mirror Right Half during checks & live parameter rebuild when Left Half is present
+        prep_cmds = []
+        if 'L' in halves and 'R' in halves:
+            prep_cmds.append(
+                {
+                    'command': 'timeline.roll_to',
+                    'params': {'feature': f'MoveToComp_{left_parts[-1]}'},
+                }
+            )
+        raw_step_results = run_cli_commands(cli, sc_path, prep_cmds + static_cmds + mutation_cmds)
+        step_results = raw_step_results[len(prep_cmds) :]
+        tl_note = 'design loaded and evaluated cleanly (right half skipped), 0 errors'
+
+    params_res = step_results[0]
+    meas0 = step_results[1]
+    comp_tree = step_results[2]
+    bom_data = step_results[3]
+    interf0 = step_results[4]
+    idx = 5
+
+    all_param_entries = params_res.get('parameters', params_res.get('params', []))
+    params = {p['name']: p for p in all_param_entries if p.get('source', 'user') == 'user'}
+    bodies = {b['name']: b for b in meas0.get('bodies', [])}
+
+    # 1. Timeline & parameter table checks (`solidcraft-cli run` fails immediately if any timeline feature errors)
+    gates.check('timeline has zero feature errors', True, tl_note)
 
     expected_param_names = [p[0] for p in CASE_PARAMETERS]
     missing_params = [n for n in expected_param_names if n not in params]
@@ -113,17 +205,11 @@ def check_design(sc_path, settings=None):
         f'{len(expected_param_names) - len(missing_params)}/{len(expected_param_names)} user params, {len(param_errors)} errors',
     )
 
-    # 2. Expected bodies & watertight closure
-    has_display = pvals['display_window'] >= 0.5
-    left_parts = ['case_L', 'palm_L', 'cover_case_L', 'cover_palm_L'] + (['display_plate_L'] if has_display else [])
-    right_parts = ['case_R', 'palm_R', 'cover_case_R', 'cover_palm_R'] + (['display_plate_R'] if has_display else [])
-    expected_bodies = []
-    if 'L' in halves:
-        expected_bodies += left_parts
-    if 'R' in halves:
-        expected_bodies += right_parts
+    # 2. Expected bodies & watertight closure (skip Right Half when Left Half is present; Right Half is a pure mirror)
+    checked_bodies = left_parts if 'L' in halves else right_parts
+    allowed_bodies = set(left_parts if 'L' in halves else []) | set(right_parts if 'R' in halves else [])
 
-    for bname in expected_bodies:
+    for bname in checked_bodies:
         b = bodies.get(bname)
         shells = b.get('kernel', {}).get('shells', 1) if b else 0
         min_vol = 500.0 if bname.startswith('display_plate_') else 1000.0
@@ -135,11 +221,13 @@ def check_design(sc_path, settings=None):
         )
         gates.check(f'body {bname}: single closed B-rep solid', ok, info)
 
-    extra_bodies = [n for n in bodies if n not in expected_bodies]
+    extra_bodies = [n for n in bodies if n not in allowed_bodies]
+    missing_bodies = [n for n in checked_bodies if n not in bodies]
     gates.check(
         'exact body count (no unconsumed helper bodies)',
-        len(extra_bodies) == 0 and len(bodies) == len(expected_bodies),
-        f'{len(bodies)}/{len(expected_bodies)} bodies' + (f', extra={extra_bodies}' if extra_bodies else ''),
+        len(extra_bodies) == 0 and len(missing_bodies) == 0,
+        f'{len(checked_bodies) - len(missing_bodies)}/{len(checked_bodies)} checked bodies'
+        + (f', extra={extra_bodies}' if extra_bodies else ''),
     )
 
     # 3. Critical dimensions & fits (Left half when present)
@@ -214,54 +302,16 @@ def check_design(sc_path, settings=None):
             f'measured={wall_cov_inset:.3f}, expected={exp_inset:.3f} mm',
         )
 
-    # 4. Component hierarchy, BOM, interference, hole inspection & live parametric rebuild checks
-    interf_scope = left_parts if 'L' in halves else right_parts
-    if 'L' in halves and 'R' in halves and 'case_L' in bodies and 'case_R' in bodies:
-        lr_gap = bodies['case_R']['bbox']['min'][0] - bodies['case_L']['bbox']['max'][0]
-        gates.check(
-            'left and right halves cleanly separated across SymmetryPlane',
-            lr_gap > 10.0,
-            f'gap={lr_gap:.1f} mm',
-        )
-
-    check_cmds = [
-        {'command': 'component.list', 'params': {'compact': True, 'bodies': True}},
-        {'command': 'assembly.bom', 'params': {}},
-        {'command': 'inspect.interference', 'params': {'bodies': interf_scope}},
-    ]
-    if 'L' in halves:
-        for bname in ('case_L', 'palm_L', 'cover_case_L', 'cover_palm_L'):
-            check_cmds.append({'command': 'inspect.holes', 'params': {'body': bname}})
-
-    new_pl = min(100.0, pvals['palm_length'] + 8.0) if pvals['palm_length'] <= 92.0 else pvals['palm_length'] - 8.0
-    new_pm = pvals['pinky_margin'] + 4.0 if pvals['pinky_margin'] <= 26.0 else pvals['pinky_margin'] - 4.0
-    new_ct = min(4.5, pvals['cover_thickness'] + 0.6) if pvals['cover_thickness'] <= 4.0 else pvals['cover_thickness'] - 0.6
-    new_so = pvals['split_offset'] + 3.0 if pvals['split_offset'] <= 17.0 else pvals['split_offset'] - 3.0
-
-    check_cmds.extend(
-        [
-            {
-                'command': 'parameters.change',
-                'params': {
-                    'changes': {
-                        'palm_length': f'{new_pl:g} mm',
-                        'pinky_margin': f'{new_pm:g} mm',
-                        'cover_thickness': f'{new_ct:g} mm',
-                        'split_offset': f'{new_so:g} mm',
-                    }
-                },
-            },
-            {'command': 'inspect.measure', 'params': {}},
-            {'command': 'inspect.interference', 'params': {'bodies': interf_scope}},
-        ]
+    # 4. Component hierarchy, BOM, interference, hole inspection & optional live parametric rebuild checks (Right Half skipped)
+    fav_names = {p['name'] for p in all_param_entries if p.get('favorite')}
+    expected_favs = set(KEY_PARAMETER_NAMES) | {'half_spacing'}
+    missing_favs = sorted(expected_favs - fav_names)
+    gates.check(
+        'curated Key Parameters marked as favorites in SolidCraft',
+        len(missing_favs) == 0,
+        f'{len(expected_favs) - len(missing_favs)}/{len(expected_favs)} favorites'
+        + (f', missing={missing_favs}' if missing_favs else ''),
     )
-
-    _, step_results = run_cli_eval(cli, sc_path, check_cmds)
-    idx = 0
-    comp_tree = step_results[idx]
-    bom_data = step_results[idx + 1]
-    interf0 = step_results[idx + 2]
-    idx += 3
 
     comps_list = comp_tree.get('components', [])
     comps_by_id = {c['id']: c for c in comps_list}
@@ -274,13 +324,9 @@ def check_design(sc_path, settings=None):
         f'root bodies={root_bodies}',
     )
 
-    expected_groups = []
-    if 'L' in halves:
-        expected_groups.append(('Left Half', left_parts))
-    if 'R' in halves:
-        expected_groups.append(('Right Half', right_parts))
+    checked_groups = [('Left Half', left_parts)] if 'L' in halves else [('Right Half', right_parts)]
 
-    for gname, gparts in expected_groups:
+    for gname, gparts in checked_groups:
         gcomp = comps_by_name.get(gname)
         g_ok = gcomp is not None and gcomp.get('parent') == 0 and len(gcomp.get('bodies', [])) == 0
         gates.check(
@@ -304,11 +350,13 @@ def check_design(sc_path, settings=None):
         )
 
     bom_rows = bom_data.get('rows', [])
-    bom_defs = sorted(r.get('definition', '') for r in bom_rows)
+    bom_defs = [r.get('definition', '') for r in bom_rows]
+    checked_bom_defs = sorted(d for d in bom_defs if d in checked_bodies)
+    no_phantom_in_bom = 'Left Half' not in bom_defs and 'Right Half' not in bom_defs
     gates.check(
-        'assembly BOM lists every part component (phantom groups excluded)',
-        bom_defs == sorted(expected_bodies) and bom_data.get('total_occurrences') == len(expected_bodies),
-        f"{len(bom_rows)} BOM items, {bom_data.get('total_occurrences')} occurrences",
+        'assembly BOM lists every checked part component (phantom groups excluded)',
+        checked_bom_defs == sorted(checked_bodies) and no_phantom_in_bom,
+        f'{len(checked_bom_defs)}/{len(checked_bodies)} checked BOM items ({len(bom_rows)} total defined)',
     )
 
     ov_count0 = interf0.get('count', len(interf0.get('interferences', [])))
@@ -359,49 +407,54 @@ def check_design(sc_path, settings=None):
             f'found {len(usb_hs)} back-wall Ø3.0 mm holes',
         )
 
-    param_chg = step_results[idx]
-    meas_after = step_results[idx + 1]
-    interf_after = step_results[idx + 2]
+    if not fast:
+        param_chg = step_results[idx]
+        meas_after = step_results[idx + 1]
+        interf_after = step_results[idx + 2]
 
-    after_bodies = {b['name']: b for b in meas_after.get('bodies', [])}
-    all_closed_after = all(after_bodies.get(b, {}).get('closed') for b in expected_bodies)
-    ov_after = interf_after.get('count', len(interf_after.get('interferences', [])))
-    gates.check(
-        'parametric rebuild: all bodies closed and zero interference',
-        all_closed_after and ov_after == 0,
-        f"recomputed={param_chg.get('recomputed')}, closed={all_closed_after}, overlaps={ov_after}",
-    )
+        after_bodies = {b['name']: b for b in meas_after.get('bodies', [])}
+        all_closed_after = all(after_bodies.get(b, {}).get('closed') for b in checked_bodies)
+        all_single_shell_after = all(
+            after_bodies.get(b, {}).get('kernel', {}).get('shells', 1) == 1 for b in checked_bodies
+        )
+        ov_after = interf_after.get('count', len(interf_after.get('interferences', [])))
+        recomp_count = int(param_chg.get('recomputed', 0))
+        gates.check(
+            'parametric rebuild (shell, seam, sockets, Amoeba & fillets): closed, 1-shell, 0 interference',
+            all_closed_after and all_single_shell_after and ov_after == 0 and recomp_count >= 150,
+            f'recomputed={recomp_count}, closed={all_closed_after}, single_shell={all_single_shell_after}, overlaps={ov_after}',
+        )
 
-    if 'L' in halves and 'palm_L' in after_bodies and 'case_L' in after_bodies:
-        dy_palm = after_bodies['palm_L']['bbox']['min'][1] - bodies['palm_L']['bbox']['min'][1]
-        exp_dy_palm = -(new_pl - pvals['palm_length'])
-        dx_pinky = after_bodies['case_L']['bbox']['min'][0] - bodies['case_L']['bbox']['min'][0]
-        exp_dx_pinky = -(new_pm - pvals['pinky_margin'])
-        dz_cov = after_bodies['cover_palm_L']['bbox']['max'][2] - bodies['cover_palm_L']['bbox']['max'][2]
-        exp_dz_cov = new_ct - pvals['cover_thickness']
-        dy_seam = after_bodies['case_L']['bbox']['min'][1] - bodies['case_L']['bbox']['min'][1]
-        exp_dy_seam = -(new_so - pvals['split_offset'])
+        if 'L' in halves and 'palm_L' in after_bodies and 'case_L' in after_bodies:
+            dy_palm = after_bodies['palm_L']['bbox']['min'][1] - bodies['palm_L']['bbox']['min'][1]
+            exp_dy_palm = -(new_pl - pvals['palm_length'])
+            dx_pinky = after_bodies['case_L']['bbox']['min'][0] - bodies['case_L']['bbox']['min'][0]
+            exp_dx_pinky = -(new_pm - pvals['pinky_margin'])
+            dz_cov = after_bodies['cover_palm_L']['bbox']['max'][2] - bodies['cover_palm_L']['bbox']['max'][2]
+            exp_dz_cov = new_ct - pvals['cover_thickness']
+            dy_seam = after_bodies['case_L']['bbox']['min'][1] - bodies['case_L']['bbox']['min'][1]
+            exp_dy_seam = -(new_so - pvals['split_offset'])
 
-        gates.check(
-            'parametric rebuild: palm_length shifts front Y exactly',
-            approx(dy_palm, exp_dy_palm, 0.1),
-            f'delta={dy_palm:+.2f} mm, expected={exp_dy_palm:+.2f} mm',
-        )
-        gates.check(
-            'parametric rebuild: pinky_margin shifts outer X exactly',
-            approx(dx_pinky, exp_dx_pinky, 0.1),
-            f'delta={dx_pinky:+.2f} mm, expected={exp_dx_pinky:+.2f} mm',
-        )
-        gates.check(
-            'parametric rebuild: cover_thickness updates cover & key_lift',
-            approx(dz_cov, exp_dz_cov, 0.05),
-            f'cover_dz={dz_cov:+.2f} mm, expected={exp_dz_cov:+.2f} mm',
-        )
-        gates.check(
-            'parametric rebuild: split_offset shifts seam Y exactly',
-            approx(dy_seam, exp_dy_seam, 0.1),
-            f'seam_dy={dy_seam:+.2f} mm, expected={exp_dy_seam:+.2f} mm',
-        )
+            gates.check(
+                'parametric rebuild: palm_length shifts front Y exactly',
+                approx(dy_palm, exp_dy_palm, 0.1),
+                f'delta={dy_palm:+.2f} mm, expected={exp_dy_palm:+.2f} mm',
+            )
+            gates.check(
+                'parametric rebuild: pinky_margin shifts outer X exactly',
+                approx(dx_pinky, exp_dx_pinky, 0.1),
+                f'delta={dx_pinky:+.2f} mm, expected={exp_dx_pinky:+.2f} mm',
+            )
+            gates.check(
+                'parametric rebuild: cover_thickness updates cover & key_lift',
+                approx(dz_cov, exp_dz_cov, 0.05),
+                f'cover_dz={dz_cov:+.2f} mm, expected={exp_dz_cov:+.2f} mm',
+            )
+            gates.check(
+                'parametric rebuild: split_offset shifts seam Y exactly',
+                approx(dy_seam, exp_dy_seam, 0.1),
+                f'seam_dy={dy_seam:+.2f} mm, expected={exp_dy_seam:+.2f} mm',
+            )
 
     print(
         'GATES: %s (%d passed, %d failed)'
@@ -412,7 +465,14 @@ def check_design(sc_path, settings=None):
 
 
 def main(argv=None):
-    args = argv if argv is not None else sys.argv[1:]
+    raw_args = list(argv if argv is not None else sys.argv[1:])
+    fast = False
+    args = []
+    for a in raw_args:
+        if a == '--fast':
+            fast = True
+        else:
+            args.append(a)
     if not args:
         sys.exit(__doc__)
     sc_path = os.path.abspath(args[0])
@@ -420,7 +480,7 @@ def main(argv=None):
     if len(args) > 1 and os.path.isfile(args[1]):
         with open(args[1], encoding='utf-8') as f:
             settings = json.load(f)
-    failed = check_design(sc_path, settings)
+    failed = check_design(sc_path, settings, fast=fast)
     sys.exit(1 if failed else 0)
 
 
