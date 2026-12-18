@@ -15,13 +15,26 @@ import pickle
 import re
 import sys
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+if __name__ == '__main__' and (len(sys.argv) < 4 or sys.argv[1].lower().endswith('.sc')):
+    sys.path.insert(0, HERE)
+    import solidcraft_gates
+
+    default_sc = os.path.abspath(os.path.join(HERE, '..', '..', 'bin', 'case', 'odyssey_case.sc'))
+    default_settings = os.path.abspath(os.path.join(HERE, '..', '..', 'out', 'case', 'settings.json'))
+    sc_args = sys.argv[1:] if len(sys.argv) > 1 else (
+        [default_sc, default_settings] if os.path.isfile(default_settings) else [default_sc]
+    )
+    solidcraft_gates.main(sc_args)
+    sys.exit(0)
+
 import numpy as np
 import shapely
 import trimesh
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial import cKDTree
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'generator'))
 from step_profile import section_geometry, step_profile  # noqa: E402
 

@@ -3,17 +3,15 @@
     python -m odyssey build STAGE... [options]
 
 Stages:
-  case      the case: files to print (about 5 min, up to 10 GB of memory)
+  case      the parametric SolidCraft design (odyssey_case.sc) and print meshes (needs SolidCraft CLI)
   pcb       the circuit boards: files to order, and 3D models (about 2 h; --no-route: a few minutes)
   firmware  the firmware files to copy onto the keyboard (needs Docker or Podman)
   renders   pictures of the keyboard, from the case files in the output folder
   all       all of these
 
-case, pcb and renders also remake the 3D models of the left half, in bin/case/.
-
 Finished files go to a folder per stage in bin/ (or --out DIR). Logs and half-finished files go to out/.
 
-`check case` tests the last case that was built, and exits with 1 if a test fails. `build case` runs it too.
+`check case` tests the last SolidCraft case design that was built, and exits with 1 if a test fails. `build case` runs it too.
 """
 import argparse
 import glob
@@ -22,8 +20,10 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import zipfile
@@ -31,7 +31,7 @@ import zipfile
 REPO = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(REPO, 'out')  # logs and intermediate files
 STAGES = ['case', 'pcb', 'firmware', 'renders']
-FORMATS = ('3mf', 'stl', 'obj', 'ply')
+FORMATS = ('sc', '3mf', 'stl', 'obj')
 HALVES = ('L', 'R')  # the right half is the left one mirrored in x
 
 # [case] in odyssey.toml: its name -> the generator's setting, setting('NAME', default) in
@@ -304,40 +304,112 @@ THUMB_KEYS = ('T3', 'T2', 'N', 'U2', 'U3')
 FIN_MIN = 0.4  # thinnest case between the opening of a thumb key and that of another key
 
 
+def _mat4_mul_pt(M, pt):
+    return [
+        M[0][0] * pt[0] + M[0][1] * pt[1] + M[0][2] * pt[2] + M[0][3],
+        M[1][0] * pt[0] + M[1][1] * pt[1] + M[1][2] * pt[2] + M[1][3],
+        M[2][0] * pt[0] + M[2][1] * pt[1] + M[2][2] * pt[2] + M[2][3],
+    ]
+
+
+def _convex_hull_2d(pts):
+    pts = sorted(set((round(p[0], 7), round(p[1], 7)) for p in pts))
+    if len(pts) <= 1:
+        return list(pts)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _pt_in_convex_poly(pt, poly):
+    for i in range(len(poly)):
+        a, b = poly[i], poly[(i + 1) % len(poly)]
+        if (b[0] - a[0]) * (pt[1] - a[1]) - (b[1] - a[1]) * (pt[0] - a[0]) < -1e-9:
+            return False
+    return True
+
+
+def _seg_dist_2d(a, b, c, d):
+    def orient(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    def pt_seg(p, u, v):
+        dx, dy = v[0] - u[0], v[1] - u[1]
+        l2 = dx * dx + dy * dy
+        t = max(0.0, min(1.0, ((p[0] - u[0]) * dx + (p[1] - u[1]) * dy) / l2)) if l2 > 0 else 0.0
+        return math.hypot(p[0] - (u[0] + t * dx), p[1] - (u[1] + t * dy))
+
+    o1, o2 = orient(a, b, c), orient(a, b, d)
+    o3, o4 = orient(c, d, a), orient(c, d, b)
+    if o1 * o2 < 0 and o3 * o4 < 0:
+        return 0.0
+    return min(pt_seg(a, c, d), pt_seg(b, c, d), pt_seg(c, a, b), pt_seg(d, a, b))
+
+
+def _poly_dist_2d(p1, p2):
+    if any(_pt_in_convex_poly(pt, p2) for pt in p1) or any(_pt_in_convex_poly(pt, p1) for pt in p2):
+        return 0.0
+    best = 1e9
+    for i in range(len(p1)):
+        a, b = p1[i], p1[(i + 1) % len(p1)]
+        for j in range(len(p2)):
+            c, d = p2[j], p2[(j + 1) % len(p2)]
+            dist = _seg_dist_2d(a, b, c, d)
+            if dist < best:
+                best = dist
+    return best
+
+
+def _read_board_box_pts(path):
+    with zipfile.ZipFile(path) as zf:
+        raw = zf.read('board.npy')
+    hlen = struct.unpack('<H', raw[8:10])[0]
+    body = raw[10 + hlen :]
+    vals = struct.unpack(f'<{len(body) // 8}d', body)
+    return [(vals[i], vals[i + 1]) for i in range(0, 8, 2)]
+
+
 def openings_gap(keys, clearance, cap_top):
-    """The least plan distance between the opening of a thumb key and that of a key-well key, and the two keys.
-
-    An opening is the outline of the cap with its clearance, as in case/generator/stages/00_setup.py: the whole height
-    of the cap counts.
-    """
-    import numpy as np
-    from shapely.geometry import MultiPoint
-
+    """The least plan distance between the opening of a thumb key and that of a key-well key, and the two keys."""
     outlines = {}
     for key in keys:
         x, y = 9.0 + clearance, (19 * key['u'] - 1) / 2 + clearance
-        corners = [[cx, cy, z, 1.0] for z in (0.0, cap_top) for cx, cy in ((-x, -y), (x, -y), (x, y), (-x, y))]
-        outlines[key['id']] = MultiPoint((np.array(corners) @ key['M'].T)[:, :2]).convex_hull
+        pts = [
+            _mat4_mul_pt(key['M'], (cx, cy, z))[:2]
+            for z in (0.0, cap_top)
+            for cx, cy in ((-x, -y), (x, -y), (x, y), (-x, y))
+        ]
+        outlines[key['id']] = _convex_hull_2d(pts)
     pairs = [(t, w) for t in THUMB_KEYS for w in outlines if w not in THUMB_KEYS]
-    return min((outlines[t].distance(outlines[w]), t, w) for t, w in pairs)
+    return min((_poly_dist_2d(outlines[t], outlines[w]), t, w) for t, w in pairs)
 
 
 def check_openings(v):
     """Refuse a key_clearance that leaves too little case between the thumb keys and the key well (rule R19)."""
-    import numpy as np
-
-    with open(KEYFRAMES) as f:
+    with open(KEYFRAMES, encoding='utf-8') as f:
         keys = [
             {
                 'id': key['id'],
-                'M': np.array(key['matrix'], float).reshape(4, 4),
+                'M': key['matrix'],
                 'u': float(key.get('size', '1u').rstrip('u')),
             }
             for key in json.load(f)['keys']
         ]
     gap, thumb, other = openings_gap(keys, v['CLR'], v['CAPZ'])
     if gap < FIN_MIN - 1e-9:
-        least, most = 0.0, v['CLR']  # the most that fits is between these
+        least, most = 0.0, v['CLR']
         for _ in range(20):
             middle = (least + most) / 2
             if openings_gap(keys, middle, v['CAPZ'])[0] >= FIN_MIN:
@@ -363,56 +435,68 @@ CONTROLLER_PARTS = ((-22.5, 16.5, 10.75), (16.5, 22.5, 10.0))
 UNDER_CONTROLLER = 2.75
 
 
+def _poly_centroid_2d(poly):
+    area2 = 0.0
+    cx = cy = 0.0
+    n = len(poly)
+    for i in range(n):
+        x0, y0 = poly[i]
+        x1, y1 = poly[(i + 1) % n]
+        cross = x0 * y1 - x1 * y0
+        area2 += cross
+        cx += (x0 + x1) * cross
+        cy += (y0 + y1) * cross
+    if abs(area2) < 1e-12:
+        return sum(p[0] for p in poly) / n, sum(p[1] for p in poly) / n
+    return cx / (3.0 * area2), cy / (3.0 * area2)
+
+
 def header_room_gap(v):
     """How far the room for the thumb board's J2 header is above the controller's parts, where it is over the
     controller board (None: it is beside it), in mm; below 0 they overlap.
-
-    The room is as in case/generator/stages/11_flex_cavity.py. The case's outline decides where along its length the
-    controller sits, so this takes the parts as high as CONTROLLER_PARTS all along the board: where the room is over
-    lower parts it refuses up to 0.75 mm too early.
     """
-    import numpy as np
-    from shapely.geometry import MultiPoint
-
-    with open(KEYFRAMES) as f:
-        frames = {key['id']: np.array(key['matrix'], float).reshape(4, 4) for key in json.load(f)['keys']}
-    with open(HOLDERS_META) as f:
+    with open(KEYFRAMES, encoding='utf-8') as f:
+        frames = {key['id']: key['matrix'] for key in json.load(f)['keys']}
+    with open(HOLDERS_META, encoding='utf-8') as f:
         meta = json.load(f)
-    u2 = frames['U2'].copy()
-    u2[2, 3] += meta['lift'] - meta['floorZ']  # in the case's z
-    side = 1.0 if (np.linalg.inv(frames['U2']) @ frames['U3'][:, 3])[0] > 0 else -1.0
+    u2 = [list(row) for row in frames['U2']]
+    # lift follows cover_thickness dynamically in SolidCraft
+    base_lift = meta['lift'] + max(0.0, v['COV_T'] - meta.get('cover_thickness', 3.0))
+    u2[2][3] += base_lift - meta['floorZ']
+    u3_pos = [frames['U3'][0][3] - frames['U2'][0][3], frames['U3'][1][3] - frames['U2'][1][3], frames['U3'][2][3] - frames['U2'][2][3]]
+    u2_x = [frames['U2'][0][0], frames['U2'][1][0], frames['U2'][2][0]]
+    dot_x = u3_pos[0] * u2_x[0] + u3_pos[1] * u2_x[1] + u3_pos[2] * u2_x[2]
+    side = 1.0 if dot_x > 0 else -1.0
     clearance = v['FX_M']
     half_x, half_y = HEADER_SIZE[0] / 2 + clearance, HEADER_SIZE[1] / 2 + clearance
     bottom = BOARD_MID_Z - BOARD_T / 2 - HEADER_HEIGHT - clearance
-    corners = np.array(
-        [
-            [side * HEADER_AT[0] + sx * half_x, HEADER_AT[1] + sy * half_y, bottom, 1.0]
-            for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))
-        ]
-    ) @ u2.T
-    # the controller's strip: its box and the strip in front of it, as in stage 09, along the box's long side
-    box = np.load(BOARD_BOX)['board'][:-1]
-    along = max((box[(i + 1) % 4] - box[i] for i in range(4)), key=np.linalg.norm)
-    across = np.array([along[1], -along[0]]) / np.linalg.norm(along)
+    corners = [
+        _mat4_mul_pt(u2, (side * HEADER_AT[0] + sx * half_x, HEADER_AT[1] + sy * half_y, bottom))
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
+    box = _read_board_box_pts(BOARD_BOX)
+    edges = [(box[(i + 1) % 4][0] - box[i][0], box[(i + 1) % 4][1] - box[i][1]) for i in range(4)]
+    along = max(edges, key=lambda e: math.hypot(e[0], e[1]))
+    alen = math.hypot(along[0], along[1])
+    across = (along[1] / alen, -along[0] / alen)
     yaw = math.radians(-6.0)
-    strip = np.array([math.cos(yaw), math.sin(yaw)]) * v['CTRL_EXT']
-    centre = np.asarray(MultiPoint(np.r_[box, box - strip]).convex_hull.centroid.coords[0])
-    w = (corners[:, :2] - centre) @ across
-    w *= 1.0 if w.mean() > 0 else -1.0  # toward the thumbs
+    strip = (math.cos(yaw) * v['CTRL_EXT'], math.sin(yaw) * v['CTRL_EXT'])
+    hull = _convex_hull_2d(box + [(p[0] - strip[0], p[1] - strip[1]) for p in box])
+    centre = _poly_centroid_2d(hull)
+    w = [(c[0] - centre[0]) * across[0] + (c[1] - centre[1]) * across[1] for c in corners]
+    if sum(w) / len(w) <= 0:
+        w = [-val for val in w]
     parts_bottom = v['COV_T'] + v['RAIL_BATT'] + UNDER_CONTROLLER + v['CTRL_T']
     gaps = []
     for w0, w1, height in CONTROLLER_PARTS:
-        # the room's bottom is a plane: over a band of w, its lowest point is a corner or where an edge crosses
-        # the band's edge
-        points = [corners[i, 2] for i in range(4) if w0 <= w[i] <= w1]
+        points = [corners[i][2] for i in range(4) if w0 <= w[i] <= w1]
         for i in range(4):
             a, b = i, (i + 1) % 4
             for edge in (w0, w1):
                 if (w[a] - edge) * (w[b] - edge) < 0:
-                    points.append(corners[a, 2] + (edge - w[a]) / (w[b] - w[a]) * (corners[b, 2] - corners[a, 2]))
+                    points.append(corners[a][2] + (edge - w[a]) / (w[b] - w[a]) * (corners[b][2] - corners[a][2]))
         gaps += [z - parts_bottom - height for z in points]
-    gap = min(gaps) if gaps else None
-    return gap
+    return min(gaps) if gaps else None
 
 
 def check_header_room(v, shown):
@@ -436,29 +520,33 @@ SLOPE_LEAST_RISE = 0.1  # more than 0 by more than slope_rise misses stage 07's 
 
 
 def slope_rise(v):
-    """How much higher the edge beside U2 is than B's plate where the slope meets it, in mm (stage 07's slope).
-
-    Below 0 the slope would fall from B toward the upper thumb keys, and the case there would come down onto the end
-    of B's board.
-    """
-    import numpy as np
-    from shapely.geometry import LineString, MultiPoint
-
-    with open(KEYFRAMES) as f:
-        frames = {key['id']: np.array(key['matrix'], float).reshape(4, 4) for key in json.load(f)['keys']}
-    b, u2 = frames['c5r3'], frames['U2'].copy()
-    back, front = (b @ [9.0, 9.0, 0.0, 1.0])[:2], (b @ [9.0, -9.0, 0.0, 1.0])[:2]
-    outward = np.array([back[1] - front[1], front[0] - back[0]]) / np.linalg.norm(back - front)
-    corner = (u2 @ [-9.0, 9.0, 0.0, 1.0])[:3]
-    moved = max((corner[:2] - back) @ outward - U2_FROM_B, 0) / (u2[:2, 0] @ outward)
-    corner = corner - moved * u2[:3, 0]
-    # where the slope meets B: the edge of B's opening (cap and clearance, seen from above)
+    """How much higher the edge beside U2 is than B's plate where the slope meets it, in mm (stage 07's slope)."""
+    with open(KEYFRAMES, encoding='utf-8') as f:
+        frames = {key['id']: key['matrix'] for key in json.load(f)['keys']}
+    b, u2 = frames['c5r3'], frames['U2']
+    back = _mat4_mul_pt(b, (9.0, 9.0, 0.0))[:2]
+    front = _mat4_mul_pt(b, (9.0, -9.0, 0.0))[:2]
+    elen = math.hypot(back[0] - front[0], back[1] - front[1])
+    outward = ((back[1] - front[1]) / elen, (front[0] - back[0]) / elen)
+    corner = _mat4_mul_pt(u2, (-9.0, 9.0, 0.0))
+    u2_x = [u2[0][0], u2[1][0], u2[2][0]]
+    proj = (corner[0] - back[0]) * outward[0] + (corner[1] - back[1]) * outward[1]
+    denom = u2_x[0] * outward[0] + u2_x[1] * outward[1]
+    moved = max(proj - U2_FROM_B, 0.0) / denom
+    corner = [corner[i] - moved * u2_x[i] for i in range(3)]
     x, y = 9.0 + v['CLR'], 9.0 + v['CLR']
-    cap = [[cx, cy, z, 1.0] for z in (0.0, v['CAPZ']) for cx in (-x, x) for cy in (-y, y)]
-    opening = MultiPoint((np.array(cap) @ b.T)[:, :2]).convex_hull
-    across = opening.intersection(LineString([(-500.0, corner[1]), (500.0, corner[1])]))
-    landing_x = (across.bounds[2] if not across.is_empty else float(back[0])) + LANDING_OUT
-    normal, centre = b[:3, 2], b[:3, 3]
+    opening = _convex_hull_2d([_mat4_mul_pt(b, (cx, cy, z))[:2] for z in (0.0, v['CAPZ']) for cx in (-x, x) for cy in (-y, y)])
+    cross_xs = []
+    cy = corner[1]
+    for i in range(len(opening)):
+        p0, p1 = opening[i], opening[(i + 1) % len(opening)]
+        if (p0[1] - cy) * (p1[1] - cy) <= 0 and abs(p1[1] - p0[1]) > 1e-12:
+            t = (cy - p0[1]) / (p1[1] - p0[1])
+            if 0.0 <= t <= 1.0:
+                cross_xs.append(p0[0] + t * (p1[0] - p0[0]))
+    landing_x = (max(cross_xs) if cross_xs else float(back[0])) + LANDING_OUT
+    normal = [b[0][2], b[1][2], b[2][2]]
+    centre = [b[0][3], b[1][3], b[2][3]]
     b_z = centre[2] - (normal[0] * (landing_x - centre[0]) + normal[1] * (corner[1] - centre[1])) / normal[2]
     return corner[2] + SLOPE_EDGE_RISE - b_z
 
@@ -699,28 +787,45 @@ def run(cmd, log=None, timeout=None, env=None, cwd=REPO, echo=None, check=True):
 
     Raises BuildError after `timeout` seconds and, with `check`, if the command fails.
     """
-    full_cmd = ['timeout', str(timeout)] + cmd if timeout else cmd
-    log_file = open(log, 'a') if log else None
+    log_file = open(log, 'a', encoding='utf-8') if log else None
+    timed_out = [False]
+    timer = None
     try:
         process = subprocess.Popen(
-            full_cmd,
+            cmd,
             cwd=cwd,
             env=dict(os.environ, **(env or {})),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding='utf-8',
             errors='replace',
         )
+        if timeout:
+
+            def _kill_on_timeout():
+                timed_out[0] = True
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+
+            timer = threading.Timer(timeout, _kill_on_timeout)
+            timer.daemon = True
+            timer.start()
         try:
             stream_output(process, log_file, echo)
             rc = process.wait()
-        except KeyboardInterrupt:  # Ctrl-C does not reach what runs under `timeout`
+        except KeyboardInterrupt:
             process.terminate()
             raise
+        finally:
+            if timer:
+                timer.cancel()
     finally:
         if log_file:
             log_file.close()
-    if timeout and rc == 124:  # exit code of `timeout`
+    if timed_out[0]:
         where = ' (log: %s)' % log if log else ''
         raise BuildError(
             '%s: timed out after %d s%s' % (os.path.basename(cmd[-1]), timeout, where)
@@ -905,20 +1010,44 @@ def write_part(stl, tri, half, path, name, fmt):
 
 
 # ---------------------------------------------------------------- case checks
-def check_case(py, env):
-    """Test the last case that was built. Returns how many tests failed."""
+def find_solidcraft_cli():
+    env_cli = os.environ.get('SOLIDCRAFT_CLI')
+    if env_cli and os.path.isfile(env_cli):
+        return env_cli
+    found = shutil.which('solidcraft-cli')
+    if found:
+        return found
+    for candidate in (
+        r'E:\SolidCraft\solidcraft-cli.exe',
+        r'C:\Program Files\SolidCraft\solidcraft-cli.exe',
+        '/usr/local/bin/solidcraft-cli',
+        '/usr/bin/solidcraft-cli',
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def check_case(py, env, out_dir=None):
+    """Test the last SolidCraft case design that was built. Returns how many tests failed."""
     folder = os.path.join(WORK, 'case')
-    inputs = [os.path.join(folder, f) for f in ('build.log', 'left_case.stl', 'steps.pkl')]
-    if not all(os.path.exists(f) for f in inputs):
-        raise BuildError('no case build in out/case/ (run `build case` first)')
+    base_out = os.path.abspath(out_dir or os.path.join(REPO, 'bin'))
+    sc_path = os.path.join(base_out, 'case', 'odyssey_case.sc')
+    settings_path = os.path.join(folder, 'settings.json')
+    if not os.path.exists(sc_path):
+        raise BuildError('no SolidCraft case build at %s (run `build case` first)' % os.path.relpath(sc_path))
     say('  checks')
+    make_folder(folder)
     log = make_empty(os.path.join(folder, 'gates.txt'))
-    rc = run([py, 'case/checks/gates.py'] + inputs, log, 600, env, check=False)
-    with open(log) as f:
+    cmd = [py, 'case/checks/solidcraft_gates.py', sc_path]
+    if os.path.exists(settings_path):
+        cmd.append(settings_path)
+    rc = run(cmd, log, 600, env, check=False)
+    with open(log, encoding='utf-8') as f:
         lines = f.readlines()
     failed = sum(line.startswith('FAIL') for line in lines)
     passed = sum(line.startswith('PASS') for line in lines)
-    if not any(line.startswith('GATES:') for line in lines):  # its last line
+    if not any(line.startswith('GATES:') for line in lines):
         raise BuildError(
             'case checks did not run to the end (exit %d), see %s' % (rc, os.path.relpath(log))
         )
@@ -946,6 +1075,7 @@ def missing_modules(names):
 
 INSTALL = 'run .venv/bin/python; to make it, see "Change the case" in the README'
 BLENDER = 'Blender flatpak (flatpak install flathub org.blender.Blender)'
+SOLIDCRAFT_REQ = 'SolidCraft CLI (solidcraft-cli on PATH, or SOLIDCRAFT_CLI set to its path)'
 
 
 def missing_requirements(stages, py, low_memory):
@@ -957,6 +1087,8 @@ def missing_requirements(stages, py, low_memory):
             missing.append(what)
 
     has = shutil.which
+    if 'case' in stages:
+        need(bool(find_solidcraft_cli()), SOLIDCRAFT_REQ)
     if 'models' in stages:
         modules = ', '.join(missing_modules(PY_MODULES))
         hint = 'Python packages %s for %s (%s)' % (modules, py, INSTALL)
@@ -1017,84 +1149,46 @@ class Builder:
     # ------------------------------------------------ case
     def stage_case(self):
         work = make_folder(WORK, 'case')
-        log = make_empty(os.path.join(work, 'build.log'))
-        self.generate_case(work, log)
-        # A failed test doesn't stop the build: the tests are strict about the standard case, and one with
-        # other settings may fail some and still be fine.
-        check_case(self.py, self.env)
         target = make_folder(self.out, 'case')
-        self.export_parts(work, target)
-        self.export_mocks(work, make_folder(target, 'mocks'))
-        self.export_plates(work, target, log)
-        if 'L' not in output_halves(self.cfg):  # stage_models doesn't replace them then
+        log = make_empty(os.path.join(work, 'build.log'))
+        self.generate_case(work, target, log)
+        failed = check_case(self.py, self.env, out_dir=self.out)
+        if failed:
+            raise BuildError('%d case check(s) failed, see out/case/gates.txt' % failed)
+        if 'L' not in output_halves(self.cfg):
             for name in MODELS:
                 remove_if_there(os.path.join(target, name))
 
-    def generate_case(self, work, log):
-        flex = make_folder(work, 'flex')
-        for name in [*CASE_PARTS, *CASE_MOCKS]:  # some are optional: leave none from an earlier build
-            remove_if_there(os.path.join(work, name))
+    def generate_case(self, work, target, log):
+        halves = list(output_halves(self.cfg))
+        chosen_fmt = self.args.format or output_format(self.cfg)
+        formats = sorted({'3mf'} | ({chosen_fmt} if chosen_fmt in ('3mf', 'stl', 'obj') else set()))
         settings = case_settings(self.cfg)
         settings.update(
-            STEPDUMP=os.path.join(work, 'steps.pkl'),
-            FLEXDUMP=flex,
-            PORTSDUMP=os.path.join(work, 'ports.json'),
+            _HALVES=halves,
+            _FORMATS=formats,
+            _WORKDIR=work,
         )
         settings_path = os.path.join(work, 'settings.json')
-        with open(settings_path, 'w') as f:
+        with open(settings_path, 'w', encoding='utf-8') as f:
             json.dump(settings, f, indent=1, sort_keys=True)
-        say('  generator (about 3 min, up to 10 GB RAM; log %s)' % os.path.relpath(log))
-        prefix = os.path.join(work, 'left_case')
-        generator = [self.py, 'case/generator/generator.py', prefix, settings_path]
+        say('  SolidCraft parametric generator (log %s)' % os.path.relpath(log))
+        generator = [self.py, 'case/generator/solidcraft_case.py', target, settings_path]
         run(self.heavy(generator), log, 1200, self.env, echo='[case')
-
-    def export_parts(self, work, target):
-        """Write the case parts of the chosen halves, and delete those of a half that isn't chosen."""
-        formats = {'3mf', self.args.format or output_format(self.cfg)}
-        halves = output_halves(self.cfg)
-        for source, base in CASE_PARTS.items():
-            stl = os.path.join(work, source)
-            tri = without_flakes(stl_triangles(stl))
-            if not len(tri):
-                raise BuildError('the part %s is empty' % base)
-            write_stl(tri, stl)
-            for half in HALVES:
-                name = half_name(base, half)
-                for fmt in FORMATS:
-                    path = os.path.join(target, name + '.' + fmt)
-                    if half not in halves:
-                        remove_if_there(path)
-                    elif fmt in formats or os.path.exists(path):  # an old file must not stay: it could get printed
-                        write_part(stl, tri, half, path, name, fmt)
-                        say_written(path)
-
-    def export_mocks(self, work, target):
-        """Write the models of the controller board and, if there is a window for it, the display."""
-        halves = output_halves(self.cfg)
-        for source, base in CASE_MOCKS.items():
-            stl = os.path.join(work, source)
-            for half in HALVES:
-                path = os.path.join(target, half_name(base, half))
-                if half in halves and os.path.exists(stl):
-                    if half == 'L':
-                        shutil.copy(stl, path)
-                    else:
-                        write_stl(mirror_x(stl_triangles(stl)), path)
-                    say_written(path)
-                else:
-                    remove_if_there(path)
-
-    def export_plates(self, work, target, log):
-        """Write the logo plates of the chosen halves, if there is a window for them."""
-        halves = output_halves(self.cfg) if self.cfg.get('case', {}).get('display_window', True) else []
-        if halves:
-            say('  logo plates')
-            settings = os.path.join(work, 'settings.json')
-            run([self.py, 'case/scripts/display_plate.py', target, settings], log, 300, self.env)
-        for half in HALVES:
-            if half not in halves:
-                for fmt in ('stl', '3mf'):
-                    remove_if_there(os.path.join(target, 'display_plate_%s.%s' % (half, fmt)))
+        say_written(os.path.join(target, 'odyssey_case.sc'))
+        for base in CASE_PARTS.values():
+            root = base[:-2] if base.endswith('_L') else base
+            for half in halves:
+                for fmt in formats:
+                    p = os.path.join(target, f'{root}_{half}.{fmt}')
+                    if os.path.exists(p):
+                        say_written(p)
+        if self.cfg.get('case', {}).get('display_window', True):
+            for half in halves:
+                for fmt in sorted({'3mf'} | (set(formats) & {'stl'})):
+                    p = os.path.join(target, f'display_plate_{half}.{fmt}')
+                    if os.path.exists(p):
+                        say_written(p)
 
     # ------------------------------------------------ pcb
     def stage_pcb(self):
@@ -1258,14 +1352,15 @@ def build_stages(args):
     case_settings(cfg)
     layout_env(cfg)
     stages = [stage for stage in STAGES if stage in args.stages or 'all' in args.stages]
-    if {'case', 'pcb', 'renders'} & set(stages):  # what the 3D models are made from; the pictures come last
+    can_build_models = has_flatpak('org.blender.Blender') and not missing_modules(PY_MODULES)
+    if {'pcb', 'renders'} & set(stages) or ('case' in stages and can_build_models):
         stages.insert(len(stages) - ('renders' in stages), 'models')
     builder = Builder(args, cfg)
     builder.preflight(stages)
     os.makedirs(builder.out, exist_ok=True)
     if not os.access(builder.out, os.W_OK):
         raise BuildError('cannot write to the folder %s' % builder.out)
-    if 'case' in stages:
+    if 'pcb' in stages:
         check_cover_applied(cfg)
     if {'case', 'pcb'} & set(stages) and not layout_applied(cfg):
         say('WARNING: this [layout] is not applied yet, so the keys stay where they are. See [layout] in odyssey.toml.')

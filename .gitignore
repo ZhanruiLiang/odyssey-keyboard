@@ -18,6 +18,9 @@ pcb/*/router/libastar.so
 *.lck
 *.kicad_prl
 fp-info-cache
+# SolidCraft backups / locks
+*.sc.bak
+.~*.sc.lock
 
 # KiCad design-rule reports (written by the board builds)
 *.rpt
