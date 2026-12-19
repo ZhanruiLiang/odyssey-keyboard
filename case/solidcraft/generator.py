@@ -1,8 +1,8 @@
-"""Build the Odyssey keyboard cases, palm rests, covers, and OLED plates as a parametric SolidCraft (.sc) design.
+"""Build the Odyssey keyboard cases, detachable keywell tops, palm rests, covers, and OLED plates as a parametric SolidCraft (.sc) design.
 
-    python -m case.solidcraft.generator OUT_DIR [SETTINGS.json]
+    python -m case.solidcraft.generator OUT_DIR [SETTINGS.json] [--keycaps]
 
-Generates `odyssey_case.sc` with user parameters matching `[case]` in `odyssey.toml` (no hardcoded setting
+Generates `odyssey_case_<timestamp>.sc` with user parameters matching `[case]` in `odyssey.toml` (no hardcoded setting
 values in feature geometry) and places each part into its own SolidCraft component under `Left Half` / `Right Half`.
 """
 
@@ -20,6 +20,9 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
 DATA_DIR = os.path.join(REPO, 'case', 'generator', 'data')
+KEYCAPS_MDA_DIR = os.path.join(REPO, 'components', 'keycaps', 'mda')
+KEYCAP_SKIRT_Z = 6.20  # 6.60 mm switch stem skirt height above -0.40 mm switch upper-flange seat
+BACK_PCB_CLEARANCE = 4.5  # extra back-shell interior depth clearing R0 C2/C3 Amoeba PCBs and TopAlignLip
 
 TURNED_THUMBS = {'T3', 'T2', 'N'}
 THUMB_IDS = {'T3', 'T2', 'N', 'U2', 'U3'}
@@ -348,9 +351,8 @@ def load_layout_datums():
     c6_front_r = max(
         (p for p in col_hulls[6] if p[1] < min(q[1] for q in col_hulls[6]) + 5.0), key=lambda p: p[0]
     )
-    c6_back_r = max(
-        (p for p in col_hulls[6] if p[1] > max(q[1] for q in col_hulls[6]) - 15.0), key=lambda p: p[0]
-    )
+    c6_r2_br = max(cap_hull_2d('c6r2'), key=lambda p: p[0] + 0.5 * p[1])
+    c6_r1_br = max((p for p in cap_hull_2d('c6r1') if p[1] > 48.0), key=lambda p: p[0])
     c6_back_top = max(col_hulls[6], key=lambda p: p[1])
     c3_back_top = max(col_hulls[3], key=lambda p: p[1])
     c2_back_tl = min(
@@ -375,7 +377,8 @@ def load_layout_datums():
             (c5_front_r[0], c5_front_r[1]),
             (c5_mid_r[0], c6_front_r[1] - 0.5),
             (c6_front_r[0], c6_front_r[1]),
-            (c6_back_r[0], c6_back_r[1]),
+            (c6_r2_br[0], c6_r2_br[1]),
+            (c6_r1_br[0], c6_r1_br[1]),
             (c6_back_top[0], c6_back_top[1]),
             (c3_back_top[0], c3_back_top[1] + 0.5),
             (c2_back_tl[0], c2_back_tl[1] + 0.3),
@@ -404,6 +407,30 @@ def load_layout_datums():
             u2_bl,
             (u2_fl[0], t3_br[1] + 0.8),
             t3_bl,
+        ]
+    )
+
+    # Single unified opening polygon joining the matrix and thumb cluster smoothly (no thin separating fin)
+    unified_poly = dedup_poly(
+        [
+            (c0_left_x, c0_front_y),
+            (c1_front_r[0], c1_front_r[1]),
+            (c1_front_r[0] + 1.2, c2_front_y),
+            (c4_front_r[0], min(c2_front_y, c3_front_y, c4_front_r[1])),
+            t3_fl,
+            n_fr,
+            u3_br,
+            u2_bl,
+            (c5_mid_r[0], c6_front_r[1] - 0.5),
+            (c6_front_r[0], c6_front_r[1]),
+            (c6_r2_br[0], c6_r2_br[1]),
+            (c6_r1_br[0], c6_r1_br[1]),
+            (c6_back_top[0], c6_back_top[1]),
+            (c3_back_top[0], c3_back_top[1] + 0.5),
+            (c2_back_tl[0], c2_back_tl[1] + 0.3),
+            (c2_back_l[0], c2_back_l[1]),
+            (min(c1_back_r[0], c2_back_l[0] - 0.4), max(c0_back_y, c1_back_top[1])),
+            (c0_left_x, max(c0_back_y, c1_back_top[1])),
         ]
     )
 
@@ -453,6 +480,8 @@ def load_layout_datums():
         'main_miters': miter_vectors(main_poly),
         'thumb_poly': thumb_poly,
         'thumb_miters': miter_vectors(thumb_poly),
+        'unified_poly': unified_poly,
+        'unified_miters': miter_vectors(unified_poly),
         'well_min_x0': well_min_x0,
         'well_max_x0': well_max_x0,
         'lowest_key_y0': lowest_key_y0,
@@ -489,13 +518,36 @@ def resolve_parameter_values(settings):
     return values
 
 
-def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_mirror=None):
-    """Return (commands_list, metadata_dict) for building `odyssey_case.sc`."""
+def resolve_keycap_profile(key_entry):
+    """Return (component_name, step_filename, description) in `components/keycaps/mda/` for a keyframe entry."""
+    size = key_entry.get('size', '1u')
+    row = key_entry.get('row')
+    if size == '1.25u':
+        return ('mda_r1_1_25u', 'mda_r1_1.25u.step', 'MDA R1 1.25u convex/sculpted thumb keycap')
+    if size == '1.5u':
+        return ('mda_r3_1_5u', 'mda_r3_1.5u.step', 'MDA R3 1.5u thumb keycap')
+    if size == '2u':
+        return ('mda_r1_2u', 'mda_r1_2u.step', 'MDA R1 2u thumb keycap')
+    if row == 0:
+        return ('mda_r4_1u', 'mda_r4_1u.step', 'MDA R4 1u number-row keycap')
+    if row == 1:
+        return ('mda_r3_1u', 'mda_r3_1u.step', 'MDA R3 1u top-alpha row keycap')
+    if row == 2:
+        return ('mda_r2_1u', 'mda_r2_1u.step', 'MDA R2 1u home-row keycap')
+    return ('mda_r1_1u', 'mda_r1_1u.step', 'MDA R1 1u bottom-row / upper-thumb keycap')
+
+
+def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_mirror=None, attach_keycaps=None):
+    """Return (commands_list, metadata_dict) for building `odyssey_case_<timestamp>.sc`."""
     settings = settings or {}
     if rollback_before_mirror is None:
         rollback_before_mirror = bool(settings.get('_ROLLBACK_MIRROR', True))
     else:
         rollback_before_mirror = bool(rollback_before_mirror)
+    if attach_keycaps is None:
+        attach_keycaps = bool(settings.get('_KEYCAPS', False))
+    else:
+        attach_keycaps = bool(attach_keycaps)
     datums = load_layout_datums()
     param_vals = resolve_parameter_values(settings)
     cmds = []
@@ -592,17 +644,17 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ),
         (
             'back_inner_y',
-            f'{back_peak_y0:.4f} mm + back_margin',
+            f'{back_peak_y0 + BACK_PCB_CLEARANCE:.4f} mm + back_margin',
             'Back wall Y coordinate at inner shelf corner',
         ),
         (
             'back_bend_y',
-            f'{back_peak_y0 - 2.40:.4f} mm + back_margin',
+            f'{back_peak_y0 - 0.40 + BACK_PCB_CLEARANCE:.4f} mm + back_margin',
             'Back wall Y coordinate at shallow back bend',
         ),
         (
             'back_pinky_y',
-            f'{c0_back_y0 + 3.10:.4f} mm + back_margin',
+            f'{c0_back_y0 + 5.10 + BACK_PCB_CLEARANCE:.4f} mm + back_margin',
             'Back wall Y coordinate at pinky corner',
         ),
         (
@@ -657,7 +709,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ),
         (
             'ctrl_u_delta',
-            f'max((seam_y + 53.0 mm) - {cy_base:.4f} mm, (back_margin - 9.0 mm) - ctrl_shift)',
+            f'max((seam_y + 53.0 mm) - {cy_base:.4f} mm, (back_margin + {BACK_PCB_CLEARANCE:.1f} mm - 9.0 mm) - ctrl_shift)',
             'Net shift of controller board along U_AXIS clearing both back cable bend and front seam bulkhead',
         ),
         (
@@ -690,6 +742,11 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             'shelf_x - display_wall_margin - 5.98 mm',
             'OLED display window center X',
         ),
+        (
+            'top_rim_skirt',
+            'max(eff_skin + 3.4 mm, top_edge_round + 2.4 mm)',
+            'Slim contoured perimeter rim depth of detachable case_top_L below the sculpted outer top surface',
+        ),
     ]
     for name, expr, comment in derived:
         cmds.append({'command': 'parameters.add', 'params': {'name': name, 'expression': expr, 'comment': comment}})
@@ -707,9 +764,9 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         pfy = lowest_key_y0 - pl
         pfix = (tsd - tny * pfy) / tnx
         tby = min(12.0, (tsd - tnx * sx) / tny)
-        biy = back_peak_y0 + bm
-        bby = back_peak_y0 - 2.40 + bm
-        bpy = c0_back_y0 + 3.10 + bm
+        biy = back_peak_y0 + BACK_PCB_CLEARANCE + bm
+        bby = back_peak_y0 - 0.40 + BACK_PCB_CLEARANCE + bm
+        bpy = c0_back_y0 + 5.10 + BACK_PCB_CLEARANCE + bm
         return [(px, pfy), (pfix, pfy), (sx, tby), (sx, biy), (-12.0, bby), (px, bpy)]
 
     outer_default_pts = eval_default_outer()
@@ -972,9 +1029,13 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
     )
 
     # Remove the 10 mm seam bulkhead band [seam_y - 5 mm, seam_y + 5 mm] and 3.5 mm solid opening rim collars
-    # from InteriorCutter so case_L retains a solid bolting bulkhead and solid vertical walls around both keywells.
+    # Preserve a 3.0 mm (`wall_thickness`) front seam wall full-height on `case_L`/`case_top_L` (plus 5.0 mm on `palm_L`
+    # and 5.0 mm in the lower bolt zone of `case_L` for the two horizontal M3 seam bolt countersinks).
+    # Keywell & thumb opening rims are added directly onto detachable `case_top_L` after the horizontal top/base split,
+    # keeping `case_L` completely open inside and leaving zero vertical curtain walls hanging under the keywell.
     main_base_exprs = [(f'{x:.4f} mm', f'{y:.4f} mm') for x, y in datums['main_poly']]
     thumb_base_exprs = [(f'{x:.4f} mm', f'{y:.4f} mm') for x, y in datums['thumb_poly']]
+    unified_base_exprs = [(f'{x:.4f} mm', f'{y:.4f} mm') for x, y in datums['unified_poly']]
 
     def add_opening_sketch(sk_name, base_exprs, miters, extra_expr='key_clearance', r_fillet='1.2 mm'):
         pts = offset_poly_exprs(base_exprs, miters, extra_expr, sign=1.0)
@@ -986,6 +1047,12 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             cmds.append({'command': 'sketch.fillet', 'params': {'a': f'l{i}', 'b': f'l{nxt}', 'radius': r_fillet}})
         cmds.append({'command': 'sketch.finish', 'params': {}})
 
+    main_collar_extra = 'key_clearance + 1.70 mm'
+    thumb_collar_extra = 'key_clearance + 1.70 mm'
+    main_wall_extra = 'key_clearance + 3.80 mm'
+    thumb_wall_extra = 'key_clearance + 3.40 mm'
+    rail_clear_plane = {'origin': ['ctrl_cx', 'ctrl_cy', '0 mm'], 'x_dir': [-wx, -wy, 0.0], 'y_dir': [0.0, 0.0, 1.0]}
+
     cmds.extend(
         [
             {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'BulkheadKeepSk'}},
@@ -995,8 +1062,8 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                     'points': [
                         ['pinky_x - 20 mm', 'seam_y - 5.0 mm'],
                         ['shelf_x + 20 mm', 'seam_y - 5.0 mm'],
-                        ['shelf_x + 20 mm', 'seam_y + 5.0 mm'],
-                        ['pinky_x - 20 mm', 'seam_y + 5.0 mm'],
+                        ['shelf_x + 20 mm', 'seam_y + wall_thickness'],
+                        ['pinky_x - 20 mm', 'seam_y + wall_thickness'],
                     ],
                     'closed': True,
                 },
@@ -1013,42 +1080,29 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                     'name': 'PreserveSeamBulkhead',
                 },
             },
-        ]
-    )
-
-    main_collar_extra = 'key_clearance + 1.70 mm'
-    thumb_collar_extra = 'key_clearance + 1.70 mm'
-    main_wall_extra = 'key_clearance + 3.80 mm'
-    thumb_wall_extra = 'key_clearance + 3.40 mm'
-    rail_clear_plane = {'origin': ['ctrl_cx', 'ctrl_cy', '0 mm'], 'x_dir': [-wx, -wy, 0.0], 'y_dir': [0.0, 0.0, 1.0]}
-
-    add_opening_sketch('MainWallKeepSk', main_base_exprs, datums['main_miters'], main_wall_extra, 'well_wall_fillet')
-    cmds.append(
-        {
-            'command': 'solid.extrude',
-            'params': {
-                'sketch': 'MainWallKeepSk',
-                'start_offset': 'cover_thickness + 2.0 mm',
-                'distance': '90 mm',
-                'operation': 'cut',
-                'targets': ['InteriorCutter'],
-                'name': 'PreserveMainOpeningWall',
+            {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'LowerBoltBulkheadKeepSk'}},
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['pinky_x - 20 mm', 'seam_y'],
+                        ['shelf_x + 20 mm', 'seam_y'],
+                        ['shelf_x + 20 mm', 'seam_y + 5.0 mm'],
+                        ['pinky_x - 20 mm', 'seam_y + 5.0 mm'],
+                    ],
+                    'closed': True,
+                },
             },
-        }
-    )
-
-    add_opening_sketch('ThumbWallKeepSk', thumb_base_exprs, datums['thumb_miters'], thumb_wall_extra, 'well_wall_fillet')
-    cmds.extend(
-        [
+            {'command': 'sketch.finish', 'params': {}},
             {
                 'command': 'solid.extrude',
                 'params': {
-                    'sketch': 'ThumbWallKeepSk',
-                    'start_offset': '22.0 mm + key_lift',
-                    'distance': '75 mm',
+                    'sketch': 'LowerBoltBulkheadKeepSk',
+                    'start_offset': '0.0 mm',
+                    'distance': 'seam_bolt_z + screw_head_diameter / 2 + 1.4 mm',
                     'operation': 'cut',
                     'targets': ['InteriorCutter'],
-                    'name': 'PreserveThumbOpeningWall',
+                    'name': 'PreserveLowerBoltBulkhead',
                 },
             },
             # Ensure controller PCB slide rails on cover_case_L always have >= 0.8 mm clearance inside case_L
@@ -1090,37 +1144,6 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 },
             },
         ]
-    )
-
-    # 5. Cut unified MainWell and Thumb openings (driven by key_clearance and opening_edge_round)
-    add_opening_sketch('MainOpeningSk', main_base_exprs, datums['main_miters'], 'key_clearance', 'opening_edge_round')
-    cmds.append(
-        {
-            'command': 'solid.extrude',
-            'params': {
-                'sketch': 'MainOpeningSk',
-                'start_offset': 'cover_thickness + 2.0 mm',
-                'distance': '90 mm',
-                'operation': 'cut',
-                'targets': ['case_L'],
-                'name': 'CutMainWellOpening',
-            },
-        }
-    )
-
-    add_opening_sketch('ThumbOpeningSk', thumb_base_exprs, datums['thumb_miters'], 'key_clearance', 'opening_edge_round')
-    cmds.append(
-        {
-            'command': 'solid.extrude',
-            'params': {
-                'sketch': 'ThumbOpeningSk',
-                'start_offset': 'cover_thickness + 2.0 mm',
-                'distance': '90 mm',
-                'operation': 'cut',
-                'targets': ['case_L'],
-                'name': 'CutThumbOpening',
-            },
-        }
     )
 
     # 6. Hardware features, seam split, and bottom covers execute FIRST on the lightweight ~50-face outer shell
@@ -1196,128 +1219,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             ]
         )
 
-    # 7. Optional OLED 0.91" display window, underside PCB pocket & in-place display_plate_L body
     has_display = param_vals['display_window'][0] >= 0.5
-    if has_display:
-        sh_pitch = math.radians(19.0)
-        oled_y_dir = [0.0, math.cos(sh_pitch), math.sin(sh_pitch)]
-        oled_x_dir = [1.0, 0.0, 0.0]
-        oled_orig = ['oled_cx', '42.5 mm', '61.7 mm + 0.5 * side_lift + key_lift']
-        oled_plane = {'origin': oled_orig, 'x_dir': oled_x_dir, 'y_dir': oled_y_dir}
-        cmds.extend(
-            [
-                {
-                    'command': 'sketch.create',
-                    'params': {
-                        'plane': oled_plane,
-                        'offset': '-1.4 mm',
-                        'name': 'OledWindowSk',
-                    },
-                },
-                {
-                    'command': 'sketch.draw.dimensioned',
-                    'params': {
-                        'command': 'sketch.rectangle.center',
-                        'params': {'center': [0, 0], 'corner': [5.98, 15.2]},
-                        'dimensions': {'width': '11.96 mm', 'height': '30.40 mm'},
-                    },
-                },
-                {'command': 'sketch.finish', 'params': {}},
-                {
-                    'command': 'solid.extrude',
-                    'params': {
-                        'sketch': 'OledWindowSk',
-                        'distance': '14.0 mm',
-                        'operation': 'cut',
-                        'targets': ['case_L'],
-                        'name': 'CutOledWindow',
-                    },
-                },
-                {
-                    'command': 'sketch.create',
-                    'params': {
-                        'plane': oled_plane,
-                        'offset': '-1.4 mm',
-                        'name': 'OledPcbPocketSk',
-                    },
-                },
-                {
-                    'command': 'sketch.draw.dimensioned',
-                    'params': {
-                        'command': 'sketch.rectangle.center',
-                        'params': {'center': [0, 1.5], 'corner': [6.3, 20.8]},
-                        'dimensions': {'width': '12.60 mm', 'height': '38.60 mm'},
-                    },
-                },
-                {'command': 'sketch.finish', 'params': {}},
-                {
-                    'command': 'solid.extrude',
-                    'params': {
-                        'sketch': 'OledPcbPocketSk',
-                        'distance': '14.0 mm',
-                        'direction': 'negative',
-                        'operation': 'cut',
-                        'targets': ['case_L'],
-                        'name': 'CutOledPcbPocket',
-                    },
-                },
-                {
-                    'command': 'sketch.create',
-                    'params': {
-                        'plane': oled_plane,
-                        'offset': '-1.6 mm',
-                        'name': 'DisplayPlateFlangeSk',
-                    },
-                },
-                {
-                    'command': 'sketch.draw.dimensioned',
-                    'params': {
-                        'command': 'sketch.rectangle.center',
-                        'params': {'center': [0, 1.5], 'corner': [6.1, 20.6]},
-                        'dimensions': {'width': '12.20 mm', 'height': '38.20 mm'},
-                    },
-                },
-                {'command': 'sketch.finish', 'params': {}},
-                {
-                    'command': 'solid.extrude',
-                    'params': {
-                        'sketch': 'DisplayPlateFlangeSk',
-                        'distance': '1.8 mm',
-                        'direction': 'negative',
-                        'operation': 'new',
-                        'body_name': 'display_plate_L',
-                        'name': 'ExtrudeDisplayPlateFlange',
-                    },
-                },
-                {
-                    'command': 'sketch.create',
-                    'params': {
-                        'plane': oled_plane,
-                        'offset': '-1.6 mm',
-                        'name': 'DisplayPlatePlugSk',
-                    },
-                },
-                {
-                    'command': 'sketch.draw.dimensioned',
-                    'params': {
-                        'command': 'sketch.rectangle.center',
-                        'params': {'center': [0, 0], 'corner': [5.78, 15.0]},
-                        'dimensions': {'width': '11.56 mm', 'height': '30.00 mm'},
-                    },
-                },
-                {'command': 'sketch.finish', 'params': {}},
-                {
-                    'command': 'solid.extrude',
-                    'params': {
-                        'sketch': 'DisplayPlatePlugSk',
-                        'distance': '1.6 mm',
-                        'operation': 'join',
-                        'targets': ['display_plate_L'],
-                        'name': 'ExtrudeDisplayPlatePlug',
-                    },
-                },
-            ]
-        )
 
     # 8. Back-wall USB-C panel mount (slot + 2x #4-40 holes) & G-Switch slide switch (lever slot + inner frame recess)
     cmds.extend(
@@ -1526,6 +1428,272 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             ]
         )
 
+    # 9b. Contoured surface-following split between `case_L` (bottom housing keeping all tall vertical perimeter walls)
+    # and `case_top_L` (slim contoured top bezel + open keywell & thumb well for unobstructed 360° PCB soldering).
+    split_secs = build_surface_loft_sections('SplitSec', z_shift_expr='top_rim_skirt')
+    cmds.extend(
+        [
+            {
+                'command': 'solid.loft',
+                'params': {
+                    'sections': split_secs,
+                    'operation': 'new',
+                    'body_name': 'SplitVolume',
+                    'name': 'LoftContouredSplitVolume',
+                },
+            },
+            {
+                'command': 'solid.move',
+                'params': {
+                    'bodies': ['case_L'],
+                    'translate': [0, 0, 0],
+                    'copy': True,
+                    'body_names': ['case_top_L'],
+                    'name': 'CloneShellForCaseTop',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'case_L',
+                    'tools': ['SplitVolume'],
+                    'operation': 'intersect',
+                    'keep_tools': True,
+                    'name': 'KeepVerticalWallsInCaseBase',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'case_top_L',
+                    'tools': ['SplitVolume'],
+                    'operation': 'cut',
+                    'keep_tools': True,
+                    'name': 'KeepSlimContouredRimInCaseTop',
+                },
+            },
+        ]
+    )
+
+    # Optional OLED 0.91" display window, underside PCB pocket & in-place `display_plate_L` on `case_top_L`
+    if has_display:
+        sh_pitch = math.radians(19.0)
+        oled_y_dir = [0.0, math.cos(sh_pitch), math.sin(sh_pitch)]
+        oled_x_dir = [1.0, 0.0, 0.0]
+        oled_orig = ['oled_cx', '42.5 mm', '61.7 mm + 0.5 * side_lift + key_lift']
+        oled_plane = {'origin': oled_orig, 'x_dir': oled_x_dir, 'y_dir': oled_y_dir}
+        cmds.extend(
+            [
+                {
+                    'command': 'sketch.create',
+                    'params': {
+                        'plane': oled_plane,
+                        'offset': '-1.4 mm',
+                        'name': 'OledWindowSk',
+                    },
+                },
+                {
+                    'command': 'sketch.draw.dimensioned',
+                    'params': {
+                        'command': 'sketch.rectangle.center',
+                        'params': {'center': [0, 0], 'corner': [5.98, 15.2]},
+                        'dimensions': {'width': '11.96 mm', 'height': '30.40 mm'},
+                    },
+                },
+                {'command': 'sketch.finish', 'params': {}},
+                {
+                    'command': 'solid.extrude',
+                    'params': {
+                        'sketch': 'OledWindowSk',
+                        'distance': '14.0 mm',
+                        'operation': 'cut',
+                        'targets': ['case_top_L'],
+                        'name': 'CutOledWindow',
+                    },
+                },
+                {
+                    'command': 'sketch.create',
+                    'params': {
+                        'plane': oled_plane,
+                        'offset': '-1.4 mm',
+                        'name': 'OledPcbPocketSk',
+                    },
+                },
+                {
+                    'command': 'sketch.draw.dimensioned',
+                    'params': {
+                        'command': 'sketch.rectangle.center',
+                        'params': {'center': [0, 1.5], 'corner': [6.3, 20.8]},
+                        'dimensions': {'width': '12.60 mm', 'height': '38.60 mm'},
+                    },
+                },
+                {'command': 'sketch.finish', 'params': {}},
+                {
+                    'command': 'solid.extrude',
+                    'params': {
+                        'sketch': 'OledPcbPocketSk',
+                        'distance': '14.0 mm',
+                        'direction': 'negative',
+                        'operation': 'cut',
+                        'targets': ['case_top_L'],
+                        'name': 'CutOledPcbPocket',
+                    },
+                },
+                {
+                    'command': 'sketch.create',
+                    'params': {
+                        'plane': oled_plane,
+                        'offset': '-1.6 mm',
+                        'name': 'DisplayPlateFlangeSk',
+                    },
+                },
+                {
+                    'command': 'sketch.draw.dimensioned',
+                    'params': {
+                        'command': 'sketch.rectangle.center',
+                        'params': {'center': [0, 1.5], 'corner': [6.1, 20.6]},
+                        'dimensions': {'width': '12.20 mm', 'height': '38.20 mm'},
+                    },
+                },
+                {'command': 'sketch.finish', 'params': {}},
+                {
+                    'command': 'solid.extrude',
+                    'params': {
+                        'sketch': 'DisplayPlateFlangeSk',
+                        'distance': '1.8 mm',
+                        'direction': 'negative',
+                        'operation': 'new',
+                        'body_name': 'display_plate_L',
+                        'name': 'ExtrudeDisplayPlateFlange',
+                    },
+                },
+                {
+                    'command': 'sketch.create',
+                    'params': {
+                        'plane': oled_plane,
+                        'offset': '-1.6 mm',
+                        'name': 'DisplayPlatePlugSk',
+                    },
+                },
+                {
+                    'command': 'sketch.draw.dimensioned',
+                    'params': {
+                        'command': 'sketch.rectangle.center',
+                        'params': {'center': [0, 0], 'corner': [5.78, 15.0]},
+                        'dimensions': {'width': '11.56 mm', 'height': '30.00 mm'},
+                    },
+                },
+                {'command': 'sketch.finish', 'params': {}},
+                {
+                    'command': 'solid.extrude',
+                    'params': {
+                        'sketch': 'DisplayPlatePlugSk',
+                        'distance': '1.6 mm',
+                        'operation': 'join',
+                        'targets': ['display_plate_L'],
+                        'name': 'ExtrudeDisplayPlatePlug',
+                    },
+                },
+            ]
+        )
+
+    # Build ONE unified opening rim collar on `case_top_L` and cut ONE smooth unified opening joining matrix & thumb cluster.
+    add_opening_sketch('UnifiedWallKeepSk', unified_base_exprs, datums['unified_miters'], main_wall_extra, 'well_wall_fillet')
+    add_filleted_hex_sketch('RimOuterClipSk', inward_expr='wall_thickness - 0.5 mm')
+    rim_roof_secs = build_surface_loft_sections('RimRoofSec', z_shift_expr='0.5 * eff_skin')
+
+    cmds.extend(
+        [
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'UnifiedWallKeepSk',
+                    'start_offset': '15.5 mm + key_lift',
+                    'distance': '75.0 mm',
+                    'operation': 'new',
+                    'body_name': 'RimCollarBuilder',
+                    'name': 'ExtrudeUnifiedRimCollarRaw',
+                },
+            },
+            {
+                'command': 'solid.loft',
+                'params': {
+                    'sections': rim_roof_secs,
+                    'operation': 'intersect',
+                    'targets': ['RimCollarBuilder'],
+                    'name': 'ClipRimCollarsToMidSkin',
+                },
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'RimOuterClipSk',
+                    'start_offset': '0.0 mm',
+                    'distance': '95.0 mm',
+                    'operation': 'intersect',
+                    'targets': ['RimCollarBuilder'],
+                    'name': 'ClipRimCollarsToOuterWall',
+                },
+            },
+            {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'RimFrontTrimSk'}},
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['pinky_x - 25 mm', 'palm_front_y - 25 mm'],
+                        ['shelf_x + 25 mm', 'palm_front_y - 25 mm'],
+                        ['shelf_x + 25 mm', 'seam_y + wall_thickness - 0.5 mm'],
+                        ['pinky_x - 25 mm', 'seam_y + wall_thickness - 0.5 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'RimFrontTrimSk',
+                    'start_offset': '0.0 mm',
+                    'distance': '95.0 mm',
+                    'operation': 'cut',
+                    'targets': ['RimCollarBuilder'],
+                    'name': 'ClipRimCollarsBehindSeam',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'case_top_L',
+                    'tools': ['RimCollarBuilder'],
+                    'operation': 'join',
+                    'keep_tools': False,
+                    'name': 'JoinOpeningRimCollars',
+                },
+            },
+        ]
+    )
+
+    add_opening_sketch(
+        'UnifiedOpeningSk',
+        unified_base_exprs,
+        datums['unified_miters'],
+        'key_clearance',
+        'max(2.2 mm, opening_edge_round)',
+    )
+    cmds.append(
+        {
+            'command': 'solid.extrude',
+            'params': {
+                'sketch': 'UnifiedOpeningSk',
+                'start_offset': '4.0 mm',
+                'distance': '92.0 mm',
+                'operation': 'cut',
+                'targets': ['case_top_L'],
+                'name': 'CutUnifiedWellOpening',
+            },
+        }
+    )
+
     # 10. Bottom covers (`cover_case_L` and `cover_palm_L`), 8 countersunk M3 screw holes, and controller rails
     add_filleted_hex_sketch('CoverPlateSk', inward_expr='wall_thickness + cover_clearance')
     cmds.extend(
@@ -1723,26 +1891,27 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         col_frames.append((cids, ox, oy, oz, n_col, u_col, v_col, min(own_ns), max(own_ns)))
 
     # Tight per-column lateral spans prevent wide pillars from overhanging neighboring columns' switch sockets
+    # `c4` extends across the middle bridge triangle (`c4r4`/`c5r3`/`T3`/`U2`) and is capped smoothly under `T3`/`T2`.
     col_pad_spans = [
-        (-14.5, 12.4),    # c0: pinky collar to c0|c1 valley crease
-        (-12.4, 10.35),   # c1: c0|c1 valley crease to +10.35 mm step down to c2
-        (-13.2, 10.25),   # c2: tucked under c1 step / L-jog wall to +10.25 mm step down to c3
-        (-13.8, 14.0),    # c3: valley floor tucked under c2 (+step) and c4 (-step)
-        (-10.25, 12.2),   # c4: steps up from c3 at -10.25 mm, tucks under c5 (-10.20 mm step)
-        (-10.20, 11.1),   # c5: steps up from c4 at -10.20 mm, tucks under c6 (-10.15 mm step)
-        (-10.15, 15.0),   # c6: steps up from c5 at -10.15 mm to inner shelf collar
+        (-14.5, 12.4),     # c0: pinky collar to c0|c1 valley crease
+        (-12.4, 10.35),    # c1: c0|c1 valley crease to +10.35 mm step down to c2
+        (-13.2, 10.25),    # c2: tucked under c1 step / L-jog wall to +10.25 mm step down to c3
+        (-13.8, 14.0),     # c3: valley floor tucked under c2 (+step) and c4 (-step)
+        (-10.25, 32.304),  # c4: steps up from c3 at -10.25 mm and spans 43.500 mm across middle bridge cavity
+        (-10.20, 14.215),  # c5: steps up from c4 at -10.20 mm (25.400 mm span), tucks under c6 (-10.15 mm step)
+        (-10.15, 16.280),  # c6: steps up from c5 at -10.15 mm (26.500 mm span) across inner shelf collar
     ]
 
     # Matching under-cutter lateral spans: step sides match `col_pad_spans` (inset by `well_floor_thickness`),
-    # while non-step sides extend 0.5-1.0 mm past `col_pad_spans` so zero unhollowed curtain hangs below WellCradle.
+    # while outer/higher-neighbor sides extend across `UnifiedWallKeepSk` so 100% of vertical walls below WellCradle are removed.
     col_under_spans = [
-        (-15.5, 12.9),    # c0 (no steps)
-        (-12.9, 10.35),   # c1 (+X step)
-        (-14.5, 10.25),   # c2 (+X step; -X trims bottom of c1 step riser)
-        (-17.5, 18.0),    # c3 (lowest valley floor: wide span cleanly trims entire bottom of c2 +X and c4 -X step risers)
-        (-10.25, 12.7),   # c4 (-X step; +X trims bottom of c5 -X step riser)
-        (-10.20, 11.6),   # c5 (-X step; +X trims bottom of c6 -X step riser)
-        (-10.15, 16.0),   # c6 (-X step)
+        (-24.0, 12.9),     # c0 (no steps; reaches completely across pinky opening collar)
+        (-12.9, 10.35),    # c1 (+X step)
+        (-17.5, 10.25),    # c2 (+X step; -X trims bottom of c1 step riser and front c1|c2 L-jog)
+        (-17.5, 18.0),     # c3 (lowest valley floor: wide span cleanly trims entire bottom of c2 +X and c4 -X step risers)
+        (-10.25, 31.604),  # c4 (-X step and +X bridge wall under U2; 42.800 mm - 2 * well_floor_thickness)
+        (-10.20, 14.215),  # c5 (-X step; 25.400 mm - well_floor_thickness)
+        (-10.15, 19.780),  # c6 (-X step; 30.000 mm - well_floor_thickness across inner shelf opening collar)
     ]
 
     def build_col_spline_pts(cids, ox, oy, oz, u_col, v_col, back_ext, front_ext, z_shift_expr=None):
@@ -1787,9 +1956,25 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
     ):
         x_neg = min_n + pad_neg
         x_pos = max_n + pad_pos
-        f_ext = 5.5 if len(cids) < 5 else (14.5 if ci in (2, 3, 4) else 22.0)
-        spline_pts = build_col_spline_pts(cids, ox, oy, oz, u_col, v_col, back_ext=22.0, front_ext=f_ext)
+        f_ext = 6.0 if len(cids) < 5 else (14.5 if ci in (2, 3) else 22.0)
+        spline_pts = build_col_spline_pts(cids, ox, oy, oz, u_col, v_col, back_ext=15.5, front_ext=f_ext)
+        if ci == 4:
+            spline_pts[-1] = ['-51.5000 mm', '17.2000 mm']
+        elif ci == 5:
+            spline_pts[0] = ['58.5000 mm', '15.0000 mm']
+            spline_pts[-1] = ['-48.0000 mm', '6.2000 mm']
+        elif ci == 6:
+            spline_pts[0] = ['38.0000 mm', '9.1000 mm']
+            spline_pts[-1] = ['-36.5000 mm', '8.0000 mm']
         u_start, u_end = spline_pts[0][0], spline_pts[-1][0]
+        if ci == 4:
+            bot_pts = ['s1.end', [u_end, '-11.0 mm'], [u_start, '-9.0 mm'], 's1.start']
+        elif ci == 5:
+            bot_pts = ['s1.end', [u_end, '-14.0 mm'], [u_start, '-14.0 mm'], 's1.start']
+        elif ci == 6:
+            bot_pts = ['s1.end', ['-42.0 mm', '-14.0 mm'], [u_start, '-14.0 mm'], 's1.start']
+        else:
+            bot_pts = ['s1.end', [u_end, '-9.0 mm'], [u_start, '-9.0 mm'], 's1.start']
         sk_name = f'ColPillarSk_{ci}'
         op = 'new' if ci == 0 else 'join'
         target_kw = {'body_name': 'WellCradle'} if ci == 0 else {'targets': ['WellCradle']}
@@ -1811,7 +1996,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 {'command': 'sketch.spline.fit_point', 'params': {'points': spline_pts}},
                 {
                     'command': 'sketch.line',
-                    'params': {'points': ['s1.end', [u_end, '-9.0 mm'], [u_start, '-9.0 mm'], 's1.start']},
+                    'params': {'points': bot_pts},
                 },
                 {'command': 'sketch.finish', 'params': {}},
                 {
@@ -1917,21 +2102,80 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ]
     )
 
+    # Trim `WellCradle` and `ThumbCradle` to the unified opening collar (`UnifiedCollarTrimSk`)
+    t3_z0 = keys_by_id['T3']['matrix'][2][3] - floor_z
+    t2_z0 = keys_by_id['T2']['matrix'][2][3] - floor_z
     add_opening_sketch(
-        'MainCollarTrimSk', main_base_exprs, datums['main_miters'], main_collar_extra, 'well_wall_fillet'
+        'UnifiedCollarTrimSk', unified_base_exprs, datums['unified_miters'], main_collar_extra, 'well_wall_fillet'
     )
-    cmds.append(
-        {
-            'command': 'solid.extrude',
-            'params': {
-                'sketch': 'MainCollarTrimSk',
-                'start_offset': 'cover_thickness + 1.5 mm',
-                'distance': '85 mm',
-                'operation': 'intersect',
-                'targets': ['WellCradle'],
-                'name': 'TrimWellCradleCollar',
+    cmds.extend(
+        [
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'UnifiedCollarTrimSk',
+                    'start_offset': 'cover_thickness + 1.5 mm',
+                    'distance': '85 mm',
+                    'operation': 'intersect',
+                    'targets': ['WellCradle'],
+                    'name': 'TrimWellCradleCollar',
+                },
             },
-        }
+            {
+                'command': 'sketch.create',
+                'params': {'plane': 'XY', 'offset': f'{t3_z0 - 0.03:.4f} mm + key_lift', 'name': 'TrimWellUnderT3Sk'},
+            },
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['21.5 mm', '8.0 mm'],
+                        ['48.5 mm', '8.0 mm'],
+                        ['48.5 mm', '-46.0 mm'],
+                        ['21.5 mm', '-46.0 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TrimWellUnderT3Sk',
+                    'distance': '30.0 mm',
+                    'operation': 'cut',
+                    'targets': ['WellCradle'],
+                    'name': 'TrimWellUnderT3',
+                },
+            },
+            {
+                'command': 'sketch.create',
+                'params': {'plane': 'XY', 'offset': f'{t2_z0 - 0.035:.4f} mm + key_lift', 'name': 'TrimWellUnderT2Sk'},
+            },
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['35.0 mm', '-10.2 mm'],
+                        ['55.0 mm', '-10.2 mm'],
+                        ['55.0 mm', '-46.0 mm'],
+                        ['35.0 mm', '-46.0 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TrimWellUnderT2Sk',
+                    'distance': '30.0 mm',
+                    'operation': 'cut',
+                    'targets': ['WellCradle'],
+                    'name': 'TrimWellUnderT2',
+                },
+            },
+        ]
     )
 
     # Hollow WellCradle underneath with smooth 7-column WellUnderCutter (zero per-key cuts)
@@ -1941,7 +2185,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         u_x_neg = min_n + u_neg_pad
         u_x_pos = max_n + u_pos_pad
         has_neg_step = ci in (4, 5, 6)
-        has_pos_step = ci in (1, 2)
+        has_pos_step = ci in (1, 2, 4)
         off_expr = f'{u_x_neg:.3f} mm + well_floor_thickness' if has_neg_step else f'{u_x_neg:.3f} mm'
         if has_neg_step and has_pos_step:
             dist_expr = f'{u_x_pos - u_x_neg:.3f} mm - 2 * well_floor_thickness'
@@ -1950,7 +2194,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         else:
             dist_expr = f'{u_x_pos - u_x_neg:.3f} mm'
 
-        uf_ext = 16.0 if len(cids) < 5 else (24.0 if ci in (2, 3, 4) else 36.0)
+        uf_ext = 28.0 if len(cids) < 5 else 38.0
         u_spline_pts = build_col_spline_pts(
             cids,
             ox,
@@ -1958,11 +2202,18 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             oz,
             u_col,
             v_col,
-            back_ext=32.0,
+            back_ext=38.0,
             front_ext=uf_ext,
             z_shift_expr='well_floor_thickness',
         )
+        if ci == 4:
+            u_spline_pts[-1] = ['-67.0000 mm', '15.2000 mm - (well_floor_thickness)']
+        elif ci == 5:
+            u_spline_pts[-1] = ['-48.0000 mm', '6.2000 mm - (well_floor_thickness)']
+        elif ci == 6:
+            u_spline_pts[-1] = ['-36.5000 mm', '7.7000 mm - (well_floor_thickness)']
         u_start, u_end = u_spline_pts[0][0], u_spline_pts[-1][0]
+        u_front_bot = '-70.0 mm' if ci == 6 else u_end
         sk_name = f'ColUnderSk_{ci}'
         op = 'new' if ci == 0 else 'join'
         target_kw = {'body_name': 'WellUnderCutter'} if ci == 0 else {'targets': ['WellUnderCutter']}
@@ -1983,7 +2234,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 {'command': 'sketch.spline.fit_point', 'params': {'points': u_spline_pts}},
                 {
                     'command': 'sketch.line',
-                    'params': {'points': ['s1.end', [u_end, '-78.0 mm'], [u_start, '-78.0 mm'], 's1.start']},
+                    'params': {'points': ['s1.end', [u_front_bot, '-78.0 mm'], [u_start, '-78.0 mm'], 's1.start']},
                 },
                 {'command': 'sketch.finish', 'params': {}},
                 {
@@ -1998,6 +2249,42 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 },
             ]
         )
+        if ci == 4:
+            cmds.extend(
+                [
+                    {
+                        'command': 'sketch.create',
+                        'params': {
+                            'plane': 'XY',
+                            'offset': f'{t3_z0 - 0.03:.4f} mm + key_lift - well_floor_thickness',
+                            'name': 'TrimColUnder4CeilingSk',
+                        },
+                    },
+                    {
+                        'command': 'sketch.line',
+                        'params': {
+                            'points': [
+                                ['21.5 mm', '8.0 mm'],
+                                ['48.5 mm', '8.0 mm'],
+                                ['48.5 mm', '-46.0 mm'],
+                                ['21.5 mm', '-46.0 mm'],
+                            ],
+                            'closed': True,
+                        },
+                    },
+                    {'command': 'sketch.finish', 'params': {}},
+                    {
+                        'command': 'solid.extrude',
+                        'params': {
+                            'sketch': 'TrimColUnder4CeilingSk',
+                            'distance': '30.0 mm',
+                            'operation': 'cut',
+                            'targets': ['WellUnderCutter'],
+                            'name': 'TrimColUnder4Ceiling',
+                        },
+                    },
+                ]
+            )
 
     cmds.extend(
         [
@@ -2023,23 +2310,24 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ]
     )
 
-    # Thumb thin surface + parametric step fillets before socket cutting
+    # Refactored L-shaped ThumbCradle & ThumbUnderCutter sharing ONE unified horizontal row direction `u_th`
+    M_N_th, M_T3_th = keys_by_id['N']['matrix'], keys_by_id['T3']['matrix']
+    u_th = vec_norm([M_T3_th[0][3] - M_N_th[0][3], M_T3_th[1][3] - M_N_th[1][3], 0.0])
+    v_th = [0.0, 0.0, 1.0]
+    n_th = vec_norm(vec_cross(u_th, v_th))
+
     thumb_rows = [
-        (['N', 'T2', 'T3'], -16.0, 17.2),
-        (['U3', 'U2'], -10.15, 16.0),
+        (['N', 'T2', 'T3'], -16.0, 13.5),
+        (['U3', 'U2'], -10.55, 20.25),
     ]
     thumb_frames = []
     for ri, (rids, y_neg, y_pos) in enumerate(thumb_rows):
-        mid_k = keys_by_id[rids[0]]
-        M_mid = mid_k['matrix']
-        M0, M1 = keys_by_id[rids[0]]['matrix'], keys_by_id[rids[-1]]['matrix']
-        u_row = vec_norm([M1[0][3] - M0[0][3], M1[1][3] - M0[1][3], 0.0])
-        v_row = [0.0, 0.0, 1.0]
-        n_row = vec_norm(vec_cross(u_row, v_row))
+        M_mid = keys_by_id[rids[0]]['matrix']
+        u_row, v_row, n_row = u_th, v_th, n_th
         ox, oy, oz = M_mid[0][3], M_mid[1][3], M_mid[2][3] - floor_z
         thumb_frames.append((rids, ox, oy, oz, n_row, u_row, v_row, y_neg, y_pos))
 
-        def build_thumb_spline(z_shift_expr=None, left_ext=26.0, right_ext=26.0):
+        def build_thumb_spline(z_shift_expr=None, left_ext=36.0):
             pts = []
             z_off = f' - ({z_shift_expr})' if z_shift_expr else ''
             for ki, kid in enumerate(rids):
@@ -2065,14 +2353,28 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                     f'{kv:.4f} mm + max(3.5 mm, 8.0 mm - 0.35 * well_row_fillet) * {kxv:.5f}{z_off}',
                 ])
                 if ki == len(rids) - 1:
-                    if right_ext > 14.0:
-                        p_rm = vec_add(kc, vec_scale(kx, 0.5 * (right_ext + 8.0)))
-                        pts.append([f'{vec_dot(p_rm, u_row):.4f} mm', f'{vec_dot(p_rm, v_row):.4f} mm{z_off}'])
-                    p_r = vec_add(kc, vec_scale(kx, right_ext))
-                    pts.append([f'{vec_dot(p_r, u_row):.4f} mm', f'{vec_dot(p_r, v_row):.4f} mm{z_off}'])
+                    if ri == 0:
+                        if z_shift_expr:
+                            pts.append(['46.5000 mm', f'3.3300 mm{z_off}'])
+                            pts.append(['48.6500 mm', f'3.3300 mm{z_off}'])
+                        else:
+                            pts.append(['48.2000 mm', '3.3322 mm'])
+                            pts.append(['50.9500 mm', '3.3300 mm'])
+                    else:
+                        if z_shift_expr:
+                            pts.append(['27.0000 mm', f'3.1200 mm{z_off}'])
+                            pts.append([f'31.4000 mm - {z_shift_expr}', f'3.1800 mm{z_off}'])
+                        else:
+                            pts.append(['28.6000 mm', '3.1300 mm'])
+                            pts.append(['31.4000 mm', '3.1800 mm'])
             return pts
 
-        t_pts = build_thumb_spline(z_shift_expr=None, left_ext=26.0, right_ext=(26.0 if ri == 0 else 34.0))
+        t_pts = build_thumb_spline(z_shift_expr=None, left_ext=36.0)
+        t_bot_pts = (
+            ['s1.end', ['50.9500 mm', '-8.6 mm'], [t_pts[0][0], '-14.5 mm'], 's1.start']
+            if ri == 0
+            else ['s1.end', ['31.4000 mm', '-5.5 mm'], [t_pts[0][0], '-13.5 mm'], 's1.start']
+        )
         sk_name = f'ThumbPillarSk_{ri}'
         op = 'new' if ri == 0 else 'join'
         target_kw = {'body_name': 'ThumbCradle'} if ri == 0 else {'targets': ['ThumbCradle']}
@@ -2093,7 +2395,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 {'command': 'sketch.spline.fit_point', 'params': {'points': t_pts}},
                 {
                     'command': 'sketch.line',
-                    'params': {'points': ['s1.end', [t_pts[-1][0], '-9.0 mm'], [t_pts[0][0], '-9.0 mm'], 's1.start']},
+                    'params': {'points': t_bot_pts},
                 },
                 {'command': 'sketch.finish', 'params': {}},
                 {
@@ -2109,11 +2411,9 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             ]
         )
 
-        u_pts = build_thumb_spline(
-            z_shift_expr='well_floor_thickness', left_ext=34.0, right_ext=(34.0 if ri == 0 else 42.0)
-        )
-        u_off = f'{y_neg:.3f} mm + well_floor_thickness' if ri == 1 else f'{y_neg - 4.0:.3f} mm'
-        u_dist = f'{y_pos + 4.0 - y_neg:.3f} mm - well_floor_thickness' if ri == 1 else f'{y_pos + 4.0 - (y_neg - 4.0):.3f} mm'
+        u_pts = build_thumb_spline(z_shift_expr='well_floor_thickness', left_ext=38.0)
+        u_off = f'{y_neg:.3f} mm + well_floor_thickness' if ri == 1 else '-25.000 mm'
+        u_dist = '27.000 mm - well_floor_thickness' if ri == 1 else '43.000 mm - well_floor_thickness'
         usk_name = f'ThumbUnderSk_{ri}'
         u_target_kw = {'body_name': 'ThumbUnderCutter'} if ri == 0 else {'targets': ['ThumbUnderCutter']}
         cmds.extend(
@@ -2148,8 +2448,80 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 },
             ]
         )
+        if ri == 0:
+            cmds.extend(
+                [
+                    {
+                        'command': 'sketch.create',
+                        'params': {
+                            'plane': {
+                                'origin': [f'{ox:.4f} mm', f'{oy:.4f} mm', f'{oz:.4f} mm + key_lift'],
+                                'x_dir': u_row,
+                                'y_dir': v_row,
+                            },
+                            'offset': f'{y_pos:.3f} mm - well_floor_thickness',
+                            'name': 'TrimThumbUnderLCornerSk',
+                        },
+                    },
+                    {
+                        'command': 'sketch.line',
+                        'params': {
+                            'points': [
+                                ['31.4000 mm - well_floor_thickness', '15.0 mm'],
+                                ['60.0 mm', '15.0 mm'],
+                                ['60.0 mm', '-75.0 mm'],
+                                ['31.4000 mm - well_floor_thickness', '-75.0 mm'],
+                            ],
+                            'closed': True,
+                        },
+                    },
+                    {'command': 'sketch.finish', 'params': {}},
+                    {
+                        'command': 'solid.extrude',
+                        'params': {
+                            'sketch': 'TrimThumbUnderLCornerSk',
+                            'distance': '12.0 mm',
+                            'operation': 'cut',
+                            'targets': ['ThumbUnderCutter'],
+                            'name': 'TrimThumbUnderLCorner',
+                        },
+                    },
+                ]
+            )
 
+    _, tox0, toy0, toz0, tn0, _, _, _, ty_pos0 = thumb_frames[0]
     _, tox1, toy1, toz1, tn1, _, _, ty_neg1, _ = thumb_frames[1]
+    dn_0_in_1 = (tox0 - tox1) * tn1[0] + (toy0 - toy1) * tn1[1] + ty_pos0
+    t3_back_left_v = [
+        round(tox0 + 50.95 * u_th[0] + ty_pos0 * tn0[0], 3),
+        round(toy0 + 50.95 * u_th[1] + ty_pos0 * tn0[1], 3),
+        round(toz0 + kl0_init - 2.0, 3),
+    ]
+    l_concave_v = [
+        round(tox1 + 31.40 * u_th[0] + dn_0_in_1 * tn1[0], 3),
+        round(toy1 + 31.40 * u_th[1] + dn_0_in_1 * tn1[1], 3),
+        round(toz0 + kl0_init + 0.4, 3),
+    ]
+    u2_front_left_v = [
+        round(tox1 + 31.40 * u_th[0] + ty_neg1 * tn1[0], 3),
+        round(toy1 + 31.40 * u_th[1] + ty_neg1 * tn1[1], 3),
+        round(toz1 + kl0_init + 1.76, 3),
+    ]
+    t3_left_top = [
+        round(tox0 + 50.95 * u_th[0], 3),
+        round(toy0 + 50.95 * u_th[1], 3),
+        round(toz0 + kl0_init + 3.33, 3),
+    ]
+    t3_back_top = [
+        round(tox0 + 42.0 * u_th[0] + ty_pos0 * tn0[0], 3),
+        round(toy0 + 42.0 * u_th[1] + ty_pos0 * tn0[1], 3),
+        round(toz0 + kl0_init + 3.332, 3),
+    ]
+    u2_left_top = [
+        round(tox1 + 31.40 * u_th[0] + 3.6 * tn1[0], 3),
+        round(toy1 + 31.40 * u_th[1] + 3.6 * tn1[1], 3),
+        round(toz1 + kl0_init + 3.18, 3),
+    ]
     tpx = tox1 + ty_neg1 * tn1[0]
     tpy = toy1 + ty_neg1 * tn1[1]
     tpz_top = toz1 + kl0_init + ty_neg1 * tn1[2]
@@ -2160,8 +2532,17 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 'command': 'solid.fillet',
                 'params': {
                     'body': 'ThumbCradle',
-                    'edges': [[round(tpx, 3), round(tpy, 3), round(tpz_top, 3)]],
-                    'radius': 'max(0.2 mm, well_step_fillet)',
+                    'edges': [t3_back_left_v, l_concave_v, u2_front_left_v],
+                    'radius': 'max(0.35 mm, min(well_step_fillet + 0.25 mm, 1.2 mm))',
+                    'name': 'FilletThumbLCorner',
+                },
+            },
+            {
+                'command': 'solid.fillet',
+                'params': {
+                    'body': 'ThumbCradle',
+                    'edges': [t3_left_top, t3_back_top, u2_left_top, [round(tpx, 3), round(tpy, 3), round(tpz_top, 3)]],
+                    'radius': 'max(0.2 mm, min(0.75 * well_step_fillet, 0.9 mm))',
                     'name': 'FilletThumbStepTop',
                 },
             },
@@ -2171,6 +2552,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                     'body': 'ThumbCradle',
                     'edges': [[round(tpx, 3), round(tpy, 3), round(tpz_foot, 3)]],
                     'radius': 'max(0.15 mm, min(well_step_fillet, 0.55 mm))',
+                    'tangent_chain': False,
                     'name': 'FilletThumbStepFoot',
                 },
             },
@@ -2196,16 +2578,12 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ]
     )
 
-    add_opening_sketch(
-        'ThumbCollarTrimSk', thumb_base_exprs, datums['thumb_miters'], thumb_collar_extra, 'well_wall_fillet'
-    )
-    t3_cap_z0 = keys_by_id['T3']['matrix'][2][3] - floor_z + 0.25
     cmds.extend(
         [
             {
                 'command': 'solid.extrude',
                 'params': {
-                    'sketch': 'ThumbCollarTrimSk',
+                    'sketch': 'UnifiedCollarTrimSk',
                     'start_offset': 'cover_thickness + 1.5 mm',
                     'distance': '85 mm',
                     'operation': 'intersect',
@@ -2213,50 +2591,10 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                     'name': 'TrimThumbCradleCollar',
                 },
             },
-            {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'ClipThumbBridgeFinSk'}},
-            {
-                'command': 'sketch.line',
-                'params': {
-                    'points': [['15.0 mm', '-9.2 mm'], ['45.6 mm', '-11.8 mm'], ['49.6 mm', '8.0 mm'], ['15.0 mm', '8.0 mm']],
-                    'closed': True,
-                },
-            },
-            {'command': 'sketch.finish', 'params': {}},
-            {
-                'command': 'solid.extrude',
-                'params': {
-                    'sketch': 'ClipThumbBridgeFinSk',
-                    'start_offset': f'{t3_cap_z0:.3f} mm + key_lift',
-                    'distance': '25.0 mm',
-                    'operation': 'cut',
-                    'targets': ['ThumbCradle'],
-                    'name': 'ClipThumbUpperWingUnderBridge',
-                },
-            },
             {
                 'command': 'solid.combine',
                 'params': {
-                    'target': 'WellCradle',
-                    'tools': ['WellUnderCutter'],
-                    'operation': 'cut',
-                    'keep_tools': False,
-                    'name': 'HollowWellUnderside',
-                },
-            },
-            {
-                'command': 'solid.combine',
-                'params': {
-                    'target': 'ThumbCradle',
-                    'tools': ['ThumbUnderCutter'],
-                    'operation': 'cut',
-                    'keep_tools': False,
-                    'name': 'HollowThumbUnderside',
-                },
-            },
-            {
-                'command': 'solid.combine',
-                'params': {
-                    'target': 'case_L',
+                    'target': 'case_top_L',
                     'tools': ['WellCradle', 'ThumbCradle'],
                     'operation': 'join',
                     'keep_tools': False,
@@ -2266,24 +2604,113 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ]
     )
 
+    # Clip `WellUnderCutter` and `ThumbUnderCutter` strictly inside `case_top_L`'s outer perimeter & front seam walls,
+    # then subtract them directly from `case_top_L` so ZERO vertical walls hang below the keywell or thumb well floors.
+    add_opening_sketch(
+        'UnifiedUnderClipSk', unified_base_exprs, datums['unified_miters'], 'key_clearance + 4.25 mm', 'well_wall_fillet'
+    )
+    add_filleted_hex_sketch('UnderOuterGuardSk', inward_expr='wall_thickness + 0.05 mm')
+    cmds.extend(
+        [
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'UnifiedUnderClipSk',
+                    'start_offset': '-20.0 mm',
+                    'distance': '115.0 mm',
+                    'operation': 'intersect',
+                    'targets': ['WellUnderCutter', 'ThumbUnderCutter'],
+                    'name': 'ClipUnderCuttersToCollar',
+                },
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'UnderOuterGuardSk',
+                    'start_offset': '-20.0 mm',
+                    'distance': '115.0 mm',
+                    'operation': 'intersect',
+                    'targets': ['WellUnderCutter', 'ThumbUnderCutter'],
+                    'name': 'KeepOuterWallsFromUnderCutters',
+                },
+            },
+            {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'UnderSeamGuardSk'}},
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['pinky_x - 25 mm', 'palm_front_y - 25 mm'],
+                        ['shelf_x + 25 mm', 'palm_front_y - 25 mm'],
+                        ['shelf_x + 25 mm', 'seam_y + wall_thickness + 0.05 mm'],
+                        ['pinky_x - 25 mm', 'seam_y + wall_thickness + 0.05 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'UnderSeamGuardSk',
+                    'start_offset': '-20.0 mm',
+                    'distance': '115.0 mm',
+                    'operation': 'cut',
+                    'targets': ['WellUnderCutter', 'ThumbUnderCutter'],
+                    'name': 'KeepFrontSeamWallFromUnderCutters',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'case_top_L',
+                    'tools': ['WellUnderCutter', 'ThumbUnderCutter'],
+                    'operation': 'cut',
+                    'keep_tools': False,
+                    'name': 'HollowWellAndThumbUndersides',
+                },
+            },
+        ]
+    )
+
+    # Add parametric top-edge fillet around the unified keywell & thumb opening on `case_top_L`
+    rim_side0 = param_vals['rim_side'][0]
+    side_lift0 = param_vals['side_lift'][0]
+    kc0 = param_vals['key_clearance'][0]
+    pm0 = param_vals['pinky_margin'][0]
+    open_x0 = well_min_x0 - kc0
+    hs_x0 = well_min_x0 - kc0 - pm0 - 12.0
+    hs_t = max(0.0, min(1.0, (open_x0 - hs_x0) / (-22.0 - hs_x0)))
+    well_top_edge_z0 = 16.0 + rim_side0 + side_lift0 + kl0 + hs_t * (4.0 - side_lift0)
+    cmds.append(
+        {
+            'command': 'solid.fillet',
+            'params': {
+                'body': 'case_top_L',
+                'edges': [[round(open_x0, 3), 15.0, round(well_top_edge_z0, 2)]],
+                'radius': 'max(0.25 mm, min(opening_edge_round, 1.2 mm))',
+                'name': 'FilletWellTopOpeningEdge',
+            },
+        }
+    )
+
     # 12. Canonical Amoeba socket boss & `SocketCutterTemplate` built ONCE at the origin, then copied to all 37 key poses
-    hw = 'amoeba_pcb_size / 2'
+    hw = 'amoeba_pcb_size / 2 + 0.2 mm'
     cw = 'amoeba_clip_width / 2'
     clip_y = 'amoeba_pcb_size / 2 - amoeba_clip_overhang'
     flange_half = 'socket_size / 2 + 1.1 mm'
 
     cmds.extend(
         [
-            # Master Well Socket Boss (reaches deep into front/back opening walls along Y, compact +-0.55 mm across X column steps)
+            # Master Well Socket Boss (reaches deep into front/back opening walls along Y, >= 1.0 mm wall around Amoeba pocket)
             {'command': 'sketch.create', 'params': {'plane': 'XY', 'offset': '-0.85 mm', 'name': 'MasterWellBossSk'}},
             {
                 'command': 'sketch.line',
                 'params': {
                     'points': [
-                        ['-(amoeba_pcb_size / 2 + 0.55 mm)', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
-                        ['amoeba_pcb_size / 2 + 0.55 mm', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
-                        ['amoeba_pcb_size / 2 + 0.55 mm', 'amoeba_pcb_size / 2 + 5.60 mm'],
-                        ['-(amoeba_pcb_size / 2 + 0.55 mm)', 'amoeba_pcb_size / 2 + 5.60 mm'],
+                        ['-(amoeba_pcb_size / 2 + 1.25 mm)', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
+                        ['amoeba_pcb_size / 2 + 1.25 mm', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
+                        ['amoeba_pcb_size / 2 + 1.25 mm', 'amoeba_pcb_size / 2 + 5.60 mm'],
+                        ['-(amoeba_pcb_size / 2 + 1.25 mm)', 'amoeba_pcb_size / 2 + 5.60 mm'],
                     ],
                     'closed': True,
                 },
@@ -2306,10 +2733,10 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 'command': 'sketch.line',
                 'params': {
                     'points': [
-                        ['-(amoeba_pcb_size / 2 + 0.55 mm)', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
-                        ['amoeba_pcb_size / 2 + 1.95 mm', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
-                        ['amoeba_pcb_size / 2 + 1.95 mm', 'amoeba_pcb_size / 2 + 5.60 mm'],
-                        ['-(amoeba_pcb_size / 2 + 0.55 mm)', 'amoeba_pcb_size / 2 + 5.60 mm'],
+                        ['-(amoeba_pcb_size / 2 + 1.25 mm)', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
+                        ['amoeba_pcb_size / 2 + 2.25 mm', '-(amoeba_pcb_size / 2 + 4.80 mm)'],
+                        ['amoeba_pcb_size / 2 + 2.25 mm', 'amoeba_pcb_size / 2 + 5.60 mm'],
+                        ['-(amoeba_pcb_size / 2 + 1.25 mm)', 'amoeba_pcb_size / 2 + 5.60 mm'],
                     ],
                     'closed': True,
                 },
@@ -2326,16 +2753,16 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                     'name': 'ExtrudeWellBossC5Template',
                 },
             },
-            # Master Thumb Socket Boss (continuous along X thumb row, compact +-0.55 mm across Y thumb step)
+            # Master Thumb Socket Boss (continuous along X thumb row, >= 1.0 mm wall around Amoeba pocket)
             {'command': 'sketch.create', 'params': {'plane': 'XY', 'offset': '-0.85 mm', 'name': 'MasterThumbBossSk'}},
             {
                 'command': 'sketch.line',
                 'params': {
                     'points': [
-                        ['-(amoeba_pcb_size / 2 + 1.25 mm)', '-(amoeba_pcb_size / 2 + 0.55 mm)'],
-                        ['amoeba_pcb_size / 2 + 1.25 mm', '-(amoeba_pcb_size / 2 + 0.55 mm)'],
-                        ['amoeba_pcb_size / 2 + 1.25 mm', 'amoeba_pcb_size / 2 + 0.55 mm'],
-                        ['-(amoeba_pcb_size / 2 + 1.25 mm)', 'amoeba_pcb_size / 2 + 0.55 mm'],
+                        ['-(amoeba_pcb_size / 2 + 1.22 mm)', '-(amoeba_pcb_size / 2 + 1.22 mm)'],
+                        ['amoeba_pcb_size / 2 + 1.22 mm', '-(amoeba_pcb_size / 2 + 1.22 mm)'],
+                        ['amoeba_pcb_size / 2 + 1.22 mm', 'amoeba_pcb_size / 2 + 1.22 mm'],
+                        ['-(amoeba_pcb_size / 2 + 1.22 mm)', 'amoeba_pcb_size / 2 + 1.22 mm'],
                     ],
                     'closed': True,
                 },
@@ -2504,13 +2931,18 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                     'closed': True,
                 },
             },
+            {'command': 'sketch.fillet', 'params': {'a': 'l2', 'b': 'l3', 'radius': 'min(0.65 mm, amoeba_clip_overhang * 0.9)'}},
+            {'command': 'sketch.fillet', 'params': {'a': 'l3', 'b': 'l4', 'radius': 'min(0.65 mm, amoeba_clip_overhang * 0.9)'}},
+            {'command': 'sketch.fillet', 'params': {'a': 'l8', 'b': 'l9', 'radius': 'min(0.65 mm, amoeba_clip_overhang * 0.9)'}},
+            {'command': 'sketch.fillet', 'params': {'a': 'l9', 'b': 'l10', 'radius': 'min(0.65 mm, amoeba_clip_overhang * 0.9)'}},
             {'command': 'sketch.finish', 'params': {}},
             {
                 'command': 'solid.extrude',
                 'params': {
                     'sketch': 'MasterEntrySk',
-                    'distance': '1.8 mm',
+                    'distance': '1.5 mm',
                     'direction': 'negative',
+                    'taper': '14 deg',
                     'operation': 'join',
                     'targets': ['SocketCutterTemplate'],
                     'name': 'ExtrudeMasterEntry',
@@ -2600,17 +3032,17 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
     thumb_boss_bars = ['SocketBoss_T3', 'SocketBoss_U2']
     cmds.extend(
         [
-            {
-                'command': 'solid.extrude',
-                'params': {
-                    'sketch': 'MainCollarTrimSk',
-                    'start_offset': 'cover_thickness + 1.5 mm',
-                    'distance': '85 mm',
-                    'operation': 'intersect',
-                    'targets': col_boss_bars,
-                    'name': 'TrimWellBossBarsToCollar',
+                {
+                    'command': 'solid.extrude',
+                    'params': {
+                        'sketch': 'UnifiedCollarTrimSk',
+                        'start_offset': 'cover_thickness + 1.5 mm',
+                        'distance': '85 mm',
+                        'operation': 'intersect',
+                        'targets': col_boss_bars,
+                        'name': 'TrimWellBossBarsToCollar',
+                    },
                 },
-            },
             {
                 'command': 'solid.combine',
                 'params': {
@@ -2634,7 +3066,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             {
                 'command': 'solid.extrude',
                 'params': {
-                    'sketch': 'ThumbCollarTrimSk',
+                    'sketch': 'UnifiedCollarTrimSk',
                     'start_offset': 'cover_thickness + 1.5 mm',
                     'distance': '85 mm',
                     'operation': 'intersect',
@@ -2645,7 +3077,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             {
                 'command': 'solid.combine',
                 'params': {
-                    'target': 'case_L',
+                    'target': 'case_top_L',
                     'tools': col_boss_bars + thumb_boss_bars,
                     'operation': 'join',
                     'keep_tools': False,
@@ -2654,6 +3086,510 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             },
         ]
     )
+
+    # Trim anything on `case_top_L` dipping below the contoured split surface outside `TopLipInnerClearSk` so the drop-in
+    # keywell never touches `case_L`'s tall vertical walls, then build the wave-following 360° stepped registration lip
+    # and 4 contoured M3 fastener bosses joining `case_top_L` to `case_L`.
+    add_filleted_hex_sketch('TopLipInnerClearSk', inward_expr='wall_thickness + cover_clearance + 1.45 mm')
+    add_filleted_hex_sketch('TopLipOuterSk', inward_expr='wall_thickness + cover_clearance + 0.15 mm')
+    add_filleted_hex_sketch('TopLipAnchorSk', inward_expr='wall_thickness - 0.55 mm')
+
+    lip_step_secs = build_surface_loft_sections('LipStepSec', z_shift_expr='top_rim_skirt - 0.15 mm')
+    lip_bot_secs = build_surface_loft_sections('LipBotSec', z_shift_expr='top_rim_skirt + 1.45 mm')
+    lug_top_secs = build_surface_loft_sections('LugTopSec', z_shift_expr='top_rim_skirt + 0.05 mm')
+    lug_cbore_secs = build_surface_loft_sections('LugCboreSec', z_shift_expr='top_rim_skirt + 1.95 mm')
+    lug_bot_secs = build_surface_loft_sections('LugBotSec', z_shift_expr='top_rim_skirt + 3.45 mm')
+    lug_floor_secs = build_surface_loft_sections('LugFloorSec', z_shift_expr='top_rim_skirt + 5.20 mm')
+    ins_top_secs = build_surface_loft_sections(
+        'InsTopSec', z_shift_expr='max(1.2 mm, top_rim_skirt - min(insert_length, 4.2 mm))'
+    )
+
+    cmds.extend(
+        [
+            {
+                'command': 'solid.move',
+                'params': {
+                    'bodies': ['SplitVolume'],
+                    'translate': [0, 0, 0],
+                    'copy': True,
+                    'body_names': ['BelowSplitRingGuard'],
+                    'name': 'CloneSplitVolumeForPerimeterGuard',
+                },
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipOuterSk',
+                    'start_offset': '-10.0 mm',
+                    'distance': '105.0 mm',
+                    'operation': 'new',
+                    'body_name': 'BelowSplitSafeCore',
+                    'name': 'ExtrudeBelowSplitSafeCore',
+                },
+            },
+            {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'TopLipFrontInnerTrimSk'}},
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['pinky_x - 30 mm', 'palm_front_y - 30 mm'],
+                        ['shelf_x + 30 mm', 'palm_front_y - 30 mm'],
+                        ['shelf_x + 30 mm', 'seam_y + wall_thickness + cover_clearance + 1.45 mm'],
+                        ['pinky_x - 30 mm', 'seam_y + wall_thickness + cover_clearance + 1.45 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipFrontInnerTrimSk',
+                    'start_offset': '-12.0 mm',
+                    'distance': '110.0 mm',
+                    'operation': 'cut',
+                    'targets': ['BelowSplitSafeCore'],
+                    'name': 'ClipSafeCoreBehindSeam',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'BelowSplitRingGuard',
+                    'tools': ['BelowSplitSafeCore'],
+                    'operation': 'cut',
+                    'keep_tools': False,
+                    'name': 'PunchSafeCoreFromRingGuard',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'case_top_L',
+                    'tools': ['BelowSplitRingGuard'],
+                    'operation': 'cut',
+                    'keep_tools': False,
+                    'name': 'TrimCaseTopBelowSplitPerimeter',
+                },
+            },
+            # Build contoured 360° stepped inner registration lip following `SplitVolume` and extending all the way to the top
+            {
+                'command': 'solid.loft',
+                'params': {
+                    'sections': lip_step_secs,
+                    'operation': 'new',
+                    'body_name': 'LipStepVol',
+                    'name': 'LoftLipStepVol',
+                },
+            },
+            {
+                'command': 'solid.loft',
+                'params': {
+                    'sections': lip_bot_secs,
+                    'operation': 'new',
+                    'body_name': 'LipBotVol',
+                    'name': 'LoftLipBotVol',
+                },
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipOuterSk',
+                    'start_offset': '0.0 mm',
+                    'distance': '95.0 mm',
+                    'operation': 'new',
+                    'body_name': 'TopAlignLip',
+                    'name': 'ExtrudeTopAlignLipLowerRaw',
+                },
+            },
+            {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'TopLipFrontStepTrimSk'}},
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['pinky_x - 30 mm', 'palm_front_y - 30 mm'],
+                        ['shelf_x + 30 mm', 'palm_front_y - 30 mm'],
+                        ['shelf_x + 30 mm', 'seam_y + wall_thickness + cover_clearance + 0.15 mm'],
+                        ['pinky_x - 30 mm', 'seam_y + wall_thickness + cover_clearance + 0.15 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipFrontStepTrimSk',
+                    'start_offset': '-2.0 mm',
+                    'distance': '100.0 mm',
+                    'operation': 'cut',
+                    'targets': ['TopAlignLip'],
+                    'name': 'TrimTopLipFrontClearance',
+                },
+            },
+            {
+                'command': 'solid.loft',
+                'params': {
+                    'sections': rim_roof_secs,
+                    'operation': 'intersect',
+                    'targets': ['TopAlignLip'],
+                    'name': 'CapTopAlignLipToRoof',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'TopAlignLip',
+                    'tools': ['LipBotVol'],
+                    'operation': 'cut',
+                    'keep_tools': False,
+                    'name': 'TrimTopAlignLipBottom',
+                },
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipAnchorSk',
+                    'start_offset': '0.0 mm',
+                    'distance': '95.0 mm',
+                    'operation': 'new',
+                    'body_name': 'TopAlignAnchor',
+                    'name': 'ExtrudeTopAlignLipAnchorRaw',
+                },
+            },
+            {'command': 'sketch.create', 'params': {'plane': 'XY', 'name': 'TopLipFrontAnchorTrimSk'}},
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['pinky_x - 30 mm', 'palm_front_y - 30 mm'],
+                        ['shelf_x + 30 mm', 'palm_front_y - 30 mm'],
+                        ['shelf_x + 30 mm', 'seam_y + wall_thickness - 0.55 mm'],
+                        ['pinky_x - 30 mm', 'seam_y + wall_thickness - 0.55 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipFrontAnchorTrimSk',
+                    'start_offset': '-2.0 mm',
+                    'distance': '100.0 mm',
+                    'operation': 'cut',
+                    'targets': ['TopAlignAnchor'],
+                    'name': 'TrimTopLipFrontAnchor',
+                },
+            },
+            {
+                'command': 'solid.loft',
+                'params': {
+                    'sections': rim_roof_secs,
+                    'operation': 'intersect',
+                    'targets': ['TopAlignAnchor'],
+                    'name': 'CapTopAlignAnchorToRoof',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'TopAlignAnchor',
+                    'tools': ['LipStepVol'],
+                    'operation': 'cut',
+                    'keep_tools': False,
+                    'name': 'TrimTopAlignAnchorBase',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'TopAlignLip',
+                    'tools': ['TopAlignAnchor'],
+                    'operation': 'join',
+                    'keep_tools': False,
+                    'name': 'JoinAnchorToTopAlignLip',
+                },
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipInnerClearSk',
+                    'start_offset': '0.0 mm',
+                    'distance': '95.0 mm',
+                    'operation': 'new',
+                    'body_name': 'TopLipCoreCutter',
+                    'name': 'ExtrudeTopLipCoreCutter',
+                },
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'TopLipFrontInnerTrimSk',
+                    'start_offset': '-2.0 mm',
+                    'distance': '100.0 mm',
+                    'operation': 'cut',
+                    'targets': ['TopLipCoreCutter'],
+                    'name': 'TrimTopLipCoreCutterFront',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'TopAlignLip',
+                    'tools': ['TopLipCoreCutter'],
+                    'operation': 'cut',
+                    'keep_tools': False,
+                    'name': 'HollowTopAlignLip',
+                },
+            },
+        ]
+    )
+
+    # 4 vertical M3 tabs on `case_top_L` extending all the way to the roof, with horizontal M3 countersunk screws & hex nut pockets:
+    # - `PinkyFront` at y = -38.0 mm (in front of c0r4 and 14+ mm above CaseSeamPinky)
+    # - `BackPinky` at x = -55.0 mm on the back wall behind c0r0/c1r0 (16+ mm clear of keywell)
+    # - `ShelfFront` & `ShelfBack` on the inner display shelf wall
+    cmds.extend(
+        [
+            {
+                'command': 'solid.remove',
+                'params': {'bodies': ['SplitVolume'], 'name': 'RemoveSplitVolumeHelper'},
+            },
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'UnifiedOpeningSk',
+                    'start_offset': '0.0 mm',
+                    'distance': '95.0 mm',
+                    'operation': 'cut',
+                    'targets': ['TopAlignLip'],
+                    'name': 'TrimTopAlignLipFromOpening',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'case_top_L',
+                    'tools': ['TopAlignLip'],
+                    'operation': 'join',
+                    'keep_tools': False,
+                    'name': 'JoinTopAlignLip',
+                },
+            },
+        ]
+    )
+
+    back_slope_dx = -12.0 - (well_min_x0 - kc0 - pm0)
+    back_slope_dy = (
+        back_peak_y0 - 0.40 + BACK_PCB_CLEARANCE + param_vals['back_margin'][0]
+    ) - (
+        c0_back_y0 + 5.10 + BACK_PCB_CLEARANCE + param_vals['back_margin'][0]
+    )
+    back_len = math.hypot(back_slope_dx, back_slope_dy)
+    # Inward normal from angled back wall (pinky_x, back_pinky_y) -> (-12, back_bend_y)
+    bnx, bny = back_slope_dy / back_len, -back_slope_dx / back_len
+    if bny > 0:
+        bnx, bny = -bnx, -bny
+
+    # Evaluate parametric Y on the angled back wall at x = -55.0 mm
+    back_t_expr = '(-55.0 mm - pinky_x) / (-12.0 mm - pinky_x)'
+    back_y_at_m55 = f'back_pinky_y + ({back_t_expr}) * (back_bend_y - back_pinky_y)'
+
+    # Each entry: (name, wall_pt_x, wall_pt_y, nx_in, ny_in, z_screw_expr)
+    side_tab_specs = [
+        (
+            'PinkyFront',
+            'pinky_x',
+            '-38.0 mm',
+            1.0,
+            0.0,
+            '28.0 mm + rim_front + side_lift + key_lift - top_rim_skirt - 5.5 mm',
+        ),
+        (
+            'BackPinky',
+            '-55.0 mm',
+            back_y_at_m55,
+            bnx,
+            bny,
+            '39.0 mm + rim_back + 0.35 * side_lift + key_lift - top_rim_skirt - 5.5 mm',
+        ),
+        (
+            'ShelfFront',
+            'shelf_x',
+            '18.0 mm',
+            -1.0,
+            0.0,
+            '52.8 mm + 0.5 * side_lift + key_lift - top_rim_skirt - 5.5 mm',
+        ),
+        (
+            'ShelfBack',
+            'shelf_x',
+            '62.0 mm',
+            -1.0,
+            0.0,
+            '64.5 mm + 0.5 * side_lift + key_lift - top_rim_skirt - 5.5 mm',
+        ),
+    ]
+
+    tab_thick = 5.5
+    tab_half_w = 5.5
+    nut_r_expr = 'nut_width / 1.73205'
+    nut_hf_expr = 'nut_width / 2'
+    lip_off_expr = '(wall_thickness + cover_clearance)'
+
+    for ti, (tname, wx_e, wy_e, nx_in, ny_in, z_scr_expr) in enumerate(side_tab_specs):
+        # Tangent along wall (perpendicular to inward normal)
+        tx, ty = -ny_in, nx_in
+        # Base plane origin at inner face of `case_L` wall (`lip_off_expr` inward from outer wall)
+        p_in_x = f'({wx_e}) + ({nx_in:.6f}) * {lip_off_expr}'
+        p_in_y = f'({wy_e}) + ({ny_in:.6f}) * {lip_off_expr}'
+        tab_plane = {
+            'origin': [p_in_x, p_in_y, f'({z_scr_expr}) - 5.5 mm'],
+            'x_dir': [round(nx_in, 6), round(ny_in, 6), 0.0],
+            'y_dir': [round(tx, 6), round(ty, 6), 0.0],
+        }
+        tab_sk = f'SideTabSk_{tname}'
+        tab_kw = {'body_name': 'SideTabsBody'} if ti == 0 else {'targets': ['SideTabsBody']}
+        cmds.extend(
+            [
+                {'command': 'sketch.create', 'params': {'plane': tab_plane, 'name': tab_sk}},
+                {
+                    'command': 'sketch.line',
+                    'params': {
+                        'points': [
+                            ['0.0 mm', f'-{tab_half_w:.2f} mm'],
+                            [f'{tab_thick:.2f} mm', f'-{tab_half_w - 1.5:.2f} mm'],
+                            [f'{tab_thick:.2f} mm', f'{tab_half_w - 1.5:.2f} mm'],
+                            ['0.0 mm', f'{tab_half_w:.2f} mm'],
+                        ],
+                        'closed': True,
+                    },
+                },
+                {'command': 'sketch.finish', 'params': {}},
+                {
+                    'command': 'solid.extrude',
+                    'params': {
+                        'sketch': tab_sk,
+                        'distance': '20.0 mm',
+                        'operation': 'new' if ti == 0 else 'join',
+                        'name': f'AddVerticalTab_{tname}',
+                        **tab_kw,
+                    },
+                },
+            ]
+        )
+
+    cmds.extend(
+        [
+            {
+                'command': 'solid.loft',
+                'params': {
+                    'sections': rim_roof_secs,
+                    'operation': 'intersect',
+                    'targets': ['SideTabsBody'],
+                    'name': 'CapVerticalTabsUnderRoof',
+                },
+            },
+            {
+                'command': 'solid.combine',
+                'params': {
+                    'target': 'case_top_L',
+                    'tools': ['SideTabsBody'],
+                    'operation': 'join',
+                    'keep_tools': False,
+                    'name': 'JoinVerticalTabsToCaseTop',
+                },
+            },
+        ]
+    )
+
+    for tname, wx_e, wy_e, nx_in, ny_in, z_scr_expr in side_tab_specs:
+        tx, ty = -ny_in, nx_in
+        p_out_x = f'({wx_e}) - ({nx_in:.6f}) * 0.5 mm'
+        p_out_y = f'({wy_e}) - ({ny_in:.6f}) * 0.5 mm'
+        p_cs_x = f'({wx_e}) - ({nx_in:.6f}) * 0.05 mm'
+        p_cs_y = f'({wy_e}) - ({ny_in:.6f}) * 0.05 mm'
+        p_in_x = f'({wx_e}) + ({nx_in:.6f}) * ({lip_off_expr} - 0.3 mm)'
+        p_in_y = f'({wy_e}) + ({ny_in:.6f}) * ({lip_off_expr} - 0.3 mm)'
+        nut_plane = {
+            'origin': [
+                f'({wx_e}) + ({nx_in:.6f}) * ({lip_off_expr} + {tab_thick - 2.6:.2f} mm)',
+                f'({wy_e}) + ({ny_in:.6f}) * ({lip_off_expr} + {tab_thick - 2.6:.2f} mm)',
+                z_scr_expr,
+            ],
+            'x_dir': [round(tx, 6), round(ty, 6), 0.0],
+            'y_dir': [0.0, 0.0, 1.0],
+        }
+        cmds.extend(
+            [
+                # Horizontal M3 clearance hole (`screw_hole`) + 90 deg countersink (`screw_head_diameter`) through `case_L` wall
+                {
+                    'command': 'solid.cylinder',
+                    'params': {
+                        'base': [p_out_x, p_out_y, z_scr_expr],
+                        'axis': [round(nx_in, 6), round(ny_in, 6), 0.0],
+                        'diameter': 'screw_hole',
+                        'height': 'wall_thickness + 1.2 mm',
+                        'operation': 'cut',
+                        'targets': ['case_L'],
+                        'name': f'SideM3Clearance_{tname}',
+                    },
+                },
+                {
+                    'command': 'solid.cone',
+                    'params': {
+                        'base': [p_cs_x, p_cs_y, z_scr_expr],
+                        'axis': [round(nx_in, 6), round(ny_in, 6), 0.0],
+                        'radius': 'screw_head_diameter / 2 + 0.05 mm',
+                        'top_radius': 'screw_hole / 2',
+                        'height': '(screw_head_diameter - screw_hole) / 2 + 0.05 mm',
+                        'operation': 'cut',
+                        'targets': ['case_L'],
+                        'name': f'SideM3Countersink_{tname}',
+                    },
+                },
+                # Horizontal M3 through-hole (`screw_hole`) + hexagonal M3 nut pocket (`nut_width`) on inner face of `case_top_L` tab
+                {
+                    'command': 'solid.cylinder',
+                    'params': {
+                        'base': [p_in_x, p_in_y, z_scr_expr],
+                        'axis': [round(nx_in, 6), round(ny_in, 6), 0.0],
+                        'diameter': 'screw_hole',
+                        'height': f'{tab_thick + 0.6:.2f} mm',
+                        'operation': 'cut',
+                        'targets': ['case_top_L'],
+                        'name': f'SideM3TabHole_{tname}',
+                    },
+                },
+                {'command': 'sketch.create', 'params': {'plane': nut_plane, 'name': f'SideM3NutSk_{tname}'}},
+                {
+                    'command': 'sketch.line',
+                    'params': {
+                        'points': [
+                            [nut_r_expr, '0 mm'],
+                            [f'0.5 * ({nut_r_expr})', nut_hf_expr],
+                            [f'-0.5 * ({nut_r_expr})', nut_hf_expr],
+                            [f'-({nut_r_expr})', '0 mm'],
+                            [f'-0.5 * ({nut_r_expr})', f'-({nut_hf_expr})'],
+                            [f'0.5 * ({nut_r_expr})', f'-({nut_hf_expr})'],
+                        ],
+                        'closed': True,
+                    },
+                },
+                {'command': 'sketch.finish', 'params': {}},
+                {
+                    'command': 'solid.extrude',
+                    'params': {
+                        'sketch': f'SideM3NutSk_{tname}',
+                        'distance': '3.0 mm',
+                        'operation': 'cut',
+                        'targets': ['case_top_L'],
+                        'name': f'SideM3NutPocket_{tname}',
+                    },
+                },
+            ]
+        )
 
     # Pre-merge pure-planar socket cutters into `UnifiedWellCutter` + `UnifiedThumbCutter` bridged in empty air
     # inside the 10.5..13.0 mm keycap envelope so `case_L` is boolean-cut only TWICE instead of 37 times sequentially.
@@ -2874,7 +3810,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             {
                 'command': 'solid.combine',
                 'params': {
-                    'target': 'case_L',
+                    'target': 'case_top_L',
                     'tools': ['UnifiedWellCutter', 'UnifiedThumbCutter'],
                     'operation': 'cut',
                     'keep_tools': False,
@@ -2884,26 +3820,139 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ]
     )
 
-    # 12. Organize Left Half components BEFORE mirroring Right Half so rolling the timeline marker back before
-    # `SymmetryPlane` keeps all 5 Left Half parts cleanly isolated inside their `Left Half` sub-assembly components.
+    # 12. Organize Left Half components (and optional MDA keycaps) BEFORE mirroring Right Half so rolling the timeline
+    # marker back before `SymmetryPlane` keeps all Left Half parts & keycaps cleanly isolated inside `Left Half`.
     want_l = 'L' in halves
     want_r = 'R' in halves
-    left_bodies = ['case_L', 'palm_L', 'cover_case_L', 'cover_palm_L']
+    left_bodies = ['case_L', 'case_top_L', 'palm_L', 'cover_case_L', 'cover_palm_L']
     if has_display:
         left_bodies.append('display_plate_L')
     right_bodies = [b[:-2] + '_R' for b in left_bodies]
 
     part_specs = {
-        'case': ('ODY-CASE', 'Main key-well and thumb case housing', '#2b2d31'),
-        'palm': ('ODY-PALM', 'Detachable sculpted palm rest', '#363a42'),
+        'case': ('ODY-CASE-BASE', 'Lower case base frame with ports, seam bolts, and cover recess', '#25272b'),
+        'case_top': ('ODY-CASE-TOP', 'Detachable upper case shell with sculpted keywell and Amoeba sockets', '#31353d'),
+        'palm': ('ODY-PALM', 'Detachable sculpted palm rest', '#383d47'),
         'cover_case': ('ODY-COV-CASE', 'Bottom case cover with controller PCB slide rails', '#4a515d'),
         'cover_palm': ('ODY-COV-PALM', 'Bottom palm-rest cover', '#565e6b'),
         'display_plate': ('ODY-OLED-PLATE', 'OLED 0.91-inch display window cover plate', '#181a1e'),
     }
 
     components_created = []
+    keycaps_by_profile = {}
+    if attach_keycaps:
+        if not os.path.isdir(KEYCAPS_MDA_DIR):
+            raise RuntimeError(f'keycap STEP directory not found: {KEYCAPS_MDA_DIR}')
+        for k in datums['keys']:
+            prof = resolve_keycap_profile(k)
+            keycaps_by_profile.setdefault(prof, []).append(k)
+        for _, step_fn, _ in keycaps_by_profile:
+            step_path = os.path.join(KEYCAPS_MDA_DIR, step_fn)
+            if not os.path.isfile(step_path):
+                raise RuntimeError(f'missing MDA keycap STEP model: {step_path}')
 
-    def emit_half_components(side_code, group_name, group_bodies):
+    def emit_keycap_set(group_name, kc_group_name, mirrored_x=False, use_half_spacing=False):
+        """Import each unique MDA STEP profile once into `kc_group_name` and place all 37 occurrences parametrically."""
+        side_label = 'Right' if mirrored_x else 'Left'
+        cmds.extend(
+            [
+                {
+                    'command': 'component.create',
+                    'params': {'name': kc_group_name, 'parent': group_name, 'grounded': True, 'activate': True},
+                },
+                {
+                    'command': 'component.metadata.set',
+                    'params': {
+                        'component': kc_group_name,
+                        'bom_type': 'phantom',
+                        'description': f'{side_label} half MDA keycap set (37 keys)',
+                    },
+                },
+            ]
+        )
+        occ_names = []
+        occ_counts = {}
+        for (comp_name, step_fn, desc), keys in keycaps_by_profile.items():
+            stem = step_fn[:-5]
+            part_comp = f'{comp_name}_R' if mirrored_x else comp_name
+            cmds.extend(
+                [
+                    {
+                        'command': 'file.insert_step',
+                        'params': {
+                            'path': os.path.join(KEYCAPS_MDA_DIR, step_fn),
+                            'name': part_comp,
+                            'flatten': True,
+                            'link': False,
+                        },
+                    },
+                    {
+                        'command': 'component.metadata.set',
+                        'params': {
+                            'component': part_comp,
+                            'part_number': f"KEYCAP-{comp_name.upper().replace('_', '-')}",
+                            'description': desc,
+                        },
+                    },
+                    {
+                        'command': 'appearance.assign',
+                        'params': {'bodies': [f'{stem}_shell'], 'color': '#d8dee9'},
+                    },
+                    {
+                        'command': 'appearance.assign',
+                        'params': {'bodies': [f'{stem}_core'], 'color': '#3b4252'},
+                    },
+                ]
+            )
+            for _ in range(len(keys) - 1):
+                cmds.append({'command': 'occurrence.copy', 'params': {'component': part_comp}})
+            occ_counts[part_comp] = len(keys)
+            for idx, k in enumerate(keys, 1):
+                occ = f'{part_comp}:{idx}'
+                occ_names.append(occ)
+                M = k['matrix']
+                kx = [M[0][0], M[1][0], M[2][0]]
+                ky = [M[0][1], M[1][1], M[2][1]]
+                kz = [M[0][2], M[1][2], M[2][2]]
+                if k.get('long_axis') == 'local y':
+                    cx, cy, cz = [-ky[0], -ky[1], -ky[2]], kx, kz
+                else:
+                    cx, cy, cz = kx, ky, kz
+                px = M[0][3] + KEYCAP_SKIRT_Z * kz[0]
+                py = M[1][3] + KEYCAP_SKIRT_Z * kz[1]
+                pz = (M[2][3] - floor_z) + KEYCAP_SKIRT_Z * kz[2]
+                if mirrored_x:
+                    # Reflect across SymmetryPlane combined with local X mid-plane reflection (proper det = +1 rotation)
+                    cx = [cx[0], -cx[1], -cx[2]]
+                    cy = [-cy[0], cy[1], cy[2]]
+                    cz = [-cz[0], cz[1], cz[2]]
+                    tx_expr = f'half_spacing - ({px:.4f} mm)' if use_half_spacing else f'{-px:.4f} mm'
+                else:
+                    tx_expr = f'{px:.4f} mm'
+                mat12 = [
+                    round(cx[0], 7),
+                    round(cy[0], 7),
+                    round(cz[0], 7),
+                    tx_expr,
+                    round(cx[1], 7),
+                    round(cy[1], 7),
+                    round(cz[1], 7),
+                    f'{py:.4f} mm',
+                    round(cx[2], 7),
+                    round(cy[2], 7),
+                    round(cz[2], 7),
+                    f'{pz:.4f} mm + key_lift',
+                ]
+                cmds.append(
+                    {
+                        'command': 'occurrence.move',
+                        'params': {'occurrence': occ, 'matrix': mat12, 'tolerance': 1e-4},
+                    }
+                )
+        cmds.append({'command': 'component.activate', 'params': {'component': 'root'}})
+        return occ_names, occ_counts
+
+    def emit_half_group(side_code, group_name):
         side_word = 'Left' if side_code == 'L' else 'Right'
         cmds.extend(
             [
@@ -2921,6 +3970,9 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
                 },
             ]
         )
+
+    def emit_half_part_components(side_code, group_name, group_bodies):
+        side_word = 'Left' if side_code == 'L' else 'Right'
         for bname in group_bodies:
             stem = bname[:-2]
             pnum_prefix, desc_stem, color = part_specs[stem]
@@ -2958,8 +4010,14 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
             )
             components_created.append(bname)
 
+    left_kc_occs = []
+    left_kc_counts = {}
     if want_l:
-        emit_half_components('L', 'Left Half', left_bodies)
+        emit_half_group('L', 'Left Half')
+        if attach_keycaps:
+            # Insert STEP keycaps BEFORE `MoveToComp_*` so rolling back to `MoveToComp_<last_left_body>` keeps Left keycaps active
+            left_kc_occs, left_kc_counts = emit_keycap_set('Left Half', 'Keycaps_L', mirrored_x=False)
+        emit_half_part_components('L', 'Left Half', left_bodies)
 
     # 13. Right half mirror + Right Half components (and/or remove Left half if only ["R"] requested)
     if want_r:
@@ -2981,7 +4039,46 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         if not want_l:
             for lb in left_bodies:
                 cmds.append({'command': 'solid.remove', 'params': {'bodies': [lb], 'name': f'Remove_{lb}'}})
-        emit_half_components('R', 'Right Half', right_bodies)
+        emit_half_group('R', 'Right Half')
+        emit_half_part_components('R', 'Right Half', right_bodies)
+        if attach_keycaps:
+            if want_l:
+                # Reuse the 5 unique MDA component definitions from `Keycaps_L` via `component.mirror` (zero duplicate STEP data)
+                cmds.extend(
+                    [
+                        {
+                            'command': 'component.create',
+                            'params': {'name': 'Keycaps_R', 'parent': 'Right Half', 'grounded': True, 'activate': False},
+                        },
+                        {
+                            'command': 'component.metadata.set',
+                            'params': {
+                                'component': 'Keycaps_R',
+                                'bom_type': 'phantom',
+                                'description': 'Right half MDA keycap set (37 keys)',
+                            },
+                        },
+                        {
+                            'command': 'component.mirror',
+                            'params': {
+                                'components': left_kc_occs,
+                                'plane': 'SymmetryPlane',
+                                'as': 'instance',
+                                'symmetry': 'X',
+                            },
+                        },
+                    ]
+                )
+                for comp_name, cnt in left_kc_counts.items():
+                    for r_idx in range(cnt + 1, 2 * cnt + 1):
+                        cmds.append(
+                            {
+                                'command': 'occurrence.reparent',
+                                'params': {'occurrence': f'{comp_name}:{r_idx}', 'parent': 'Keycaps_R'},
+                            }
+                        )
+            else:
+                emit_keycap_set('Right Half', 'Keycaps_R', mirrored_x=True, use_half_spacing=False)
 
     active_bodies = []
     if want_l:
@@ -2989,10 +4086,24 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
     if want_r and not (rollback_before_mirror and want_l):
         active_bodies.extend(right_bodies)
 
+    rolled_back = bool(rollback_before_mirror and want_l and want_r)
+
     # Hide loft helper sketches and construction planes so the saved design opens with clean shaded geometry
+    loft_prefixes = (
+        'TopSec',
+        'InnerSec',
+        'RimRoofSec',
+        'SplitSec',
+        'LipStepSec',
+        'LipBotSec',
+        'LugTopSec',
+        'LugCboreSec',
+        'LugBotSec',
+        'LugFloorSec',
+        'InsTopSec',
+    )
     hidden_helpers = (
-        [f'TopSec_{sname}' for sname, _, _ in sections_spec]
-        + [f'InnerSec_{sname}' for sname, _, _ in sections_spec]
+        [f'{pfx}_{sname}' for pfx in loft_prefixes for sname, _, _ in sections_spec]
         + ['SeamPlane']
         + (['SymmetryPlane'] if want_r else [])
     )
@@ -3003,7 +4114,6 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         }
     )
 
-    rolled_back = bool(rollback_before_mirror and want_l and want_r)
     if rolled_back:
         cmds.append(
             {
@@ -3018,6 +4128,7 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         'bodies': active_bodies,
         'components': components_created,
         'rolled_back_before_mirror': rolled_back,
+        'attach_keycaps': attach_keycaps,
     }
 
 
@@ -3032,11 +4143,24 @@ def next_timestamped_sc_path(out_dir, timestamp=None):
     return candidate
 
 
-def build_static_inspect_commands(halves=('L', 'R'), has_display=True):
+def build_static_inspect_commands(halves=('L', 'R'), has_display=True, attach_keycaps=False):
     """Read-only B-rep, parameter, component, BOM, interference & hole queries executed on the live design."""
-    left_parts = ['case_L', 'palm_L', 'cover_case_L', 'cover_palm_L'] + (['display_plate_L'] if has_display else [])
-    right_parts = ['case_R', 'palm_R', 'cover_case_R', 'cover_palm_R'] + (['display_plate_R'] if has_display else [])
-    interf_scope = left_parts if 'L' in halves else right_parts
+    left_parts = ['case_L', 'case_top_L', 'palm_L', 'cover_case_L', 'cover_palm_L'] + (
+        ['display_plate_L'] if has_display else []
+    )
+    right_parts = ['case_R', 'case_top_R', 'palm_R', 'cover_case_R', 'cover_palm_R'] + (
+        ['display_plate_R'] if has_display else []
+    )
+    interf_scope = list(left_parts if 'L' in halves else right_parts)
+    if attach_keycaps:
+        datums = load_layout_datums()
+        seen_shells = []
+        for k in datums['keys']:
+            _, step_fn, _ = resolve_keycap_profile(k)
+            sh = f'{step_fn[:-5]}_shell'
+            if sh not in seen_shells:
+                seen_shells.append(sh)
+        interf_scope.extend(seen_shells)
     queries = [
         {'command': 'parameters.list', 'params': {}},
         {'command': 'inspect.measure', 'params': {}},
@@ -3045,12 +4169,20 @@ def build_static_inspect_commands(halves=('L', 'R'), has_display=True):
         {'command': 'inspect.interference', 'params': {'bodies': interf_scope}},
     ]
     if 'L' in halves:
-        for bname in ('case_L', 'palm_L', 'cover_case_L', 'cover_palm_L'):
+        for bname in ('case_L', 'case_top_L', 'palm_L', 'cover_case_L', 'cover_palm_L'):
             queries.append({'command': 'inspect.holes', 'params': {'body': bname}})
     return queries
 
 
-def export_design(out_dir, work_dir, settings=None, halves=('L', 'R'), rollback_before_mirror=None, cli=None):
+def export_design(
+    out_dir,
+    work_dir,
+    settings=None,
+    halves=('L', 'R'),
+    rollback_before_mirror=None,
+    attach_keycaps=None,
+    cli=None,
+):
     """Build timestamped `odyssey_case_YYYYMMDD_HHMMSS.sc` into `out_dir` and collect in-memory B-rep diagnostics."""
     cli = cli or find_solidcraft_cli()
     os.makedirs(out_dir, exist_ok=True)
@@ -3060,9 +4192,14 @@ def export_design(out_dir, work_dir, settings=None, halves=('L', 'R'), rollback_
         settings=settings,
         halves=halves,
         rollback_before_mirror=rollback_before_mirror,
+        attach_keycaps=attach_keycaps,
     )
     has_display = info['param_vals']['display_window'][0] >= 0.5
-    inspect_cmds = build_static_inspect_commands(halves=halves, has_display=has_display)
+    inspect_cmds = build_static_inspect_commands(
+        halves=halves,
+        has_display=has_display,
+        attach_keycaps=info['attach_keycaps'],
+    )
 
     sc_path = next_timestamped_sc_path(out_dir)
     script_path = os.path.abspath(os.path.join(work_dir, 'odyssey_case_script.json'))
@@ -3131,6 +4268,7 @@ def export_design(out_dir, work_dir, settings=None, halves=('L', 'R'), rollback_
                 'sc_size': st.st_size,
                 'sc_mtime_ns': st.st_mtime_ns,
                 'halves': list(halves),
+                'keycaps': bool(info['attach_keycaps']),
                 'command_count': len(cmds),
                 'static_results': static_results,
             },
@@ -3145,6 +4283,9 @@ def export_design(out_dir, work_dir, settings=None, halves=('L', 'R'), rollback_
     if 'case_L' in bodies_by_name and 'palm_L' in bodies_by_name:
         if bodies_by_name['case_L']['bbox']['min'][1] < bodies_by_name['palm_L']['bbox']['min'][1]:
             raise RuntimeError('SplitBody swapped case_L and palm_L orientations; check SeamPlane normal')
+    if 'case_L' in bodies_by_name and 'case_top_L' in bodies_by_name:
+        if bodies_by_name['case_top_L']['bbox']['max'][2] < bodies_by_name['case_L']['bbox']['max'][2]:
+            raise RuntimeError('SplitBody swapped case_L and case_top_L orientations; check SplitCaseTopAndBase normal')
 
     return {
         'sc_path': sc_path,
@@ -3153,6 +4294,7 @@ def export_design(out_dir, work_dir, settings=None, halves=('L', 'R'), rollback_
         'inspect_cache_path': inspect_cache_path,
         'measured': measured,
         'components': info['components'],
+        'attach_keycaps': info['attach_keycaps'],
         'elapsed_s': elapsed,
     }
 
@@ -3160,12 +4302,17 @@ def export_design(out_dir, work_dir, settings=None, halves=('L', 'R'), rollback_
 def main(argv=None):
     raw_args = list(argv if argv is not None else sys.argv[1:])
     rollback_override = None
+    keycaps_override = None
     args = []
     for a in raw_args:
         if a == '--rollback-mirror':
             rollback_override = True
         elif a == '--no-rollback-mirror':
             rollback_override = False
+        elif a == '--keycaps':
+            keycaps_override = True
+        elif a == '--no-keycaps':
+            keycaps_override = False
         else:
             args.append(a)
     if not args:
@@ -3183,12 +4330,15 @@ def main(argv=None):
         settings=settings,
         halves=halves,
         rollback_before_mirror=rollback_override,
+        attach_keycaps=keycaps_override,
     )
+    kc_note = ' + keycaps' if result.get('attach_keycaps') else ''
     print(
-        '[case] built %s (%d components, %.1fs)'
+        '[case] built %s (%d components%s, %.1fs)'
         % (
             os.path.relpath(result['sc_path'], REPO),
             len(result['components']),
+            kc_note,
             result['elapsed_s'],
         ),
         flush=True,

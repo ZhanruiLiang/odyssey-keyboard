@@ -18,13 +18,17 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from generator import (  # noqa: E402
+    BACK_PCB_CLEARANCE,
     CASE_PARAMETERS,
     KEY_PARAMETER_NAMES,
     build_static_inspect_commands,
     find_solidcraft_cli,
     load_layout_datums,
+    resolve_keycap_profile,
     resolve_parameter_values,
 )
+
+KEYCAP_BODY_RE = re.compile(r'^mda_r\d+_[\d._]+u_(?:shell|core)(?: \(.*\))?$')
 
 
 class Gates:
@@ -70,7 +74,7 @@ def run_cli_commands(cli, sc_path, commands):
                     pass
 
 
-def load_cached_build_inspect(sc_path, settings, halves):
+def load_cached_build_inspect(sc_path, settings, halves, attach_keycaps=False):
     """Load fresh in-memory static inspection results captured by `export_design` if `sc_path` is unchanged."""
     work_dir = settings.get('_WORKDIR')
     if not work_dir or not os.path.isfile(sc_path):
@@ -92,6 +96,7 @@ def load_cached_build_inspect(sc_path, settings, halves):
         and cached.get('sc_size') == st.st_size
         and cached.get('sc_mtime_ns') == st.st_mtime_ns
         and tuple(cached.get('halves', ())) == tuple(halves)
+        and bool(cached.get('keycaps', False)) == bool(attach_keycaps)
         and cached.get('static_results')
     ):
         return cached
@@ -105,13 +110,26 @@ def approx(actual, expected, tol=0.25):
 def check_design(sc_path, settings=None, fast=False):
     settings = settings or {}
     halves = tuple(settings.get('_HALVES', ['L', 'R']))
+    attach_keycaps = bool(settings.get('_KEYCAPS', False))
     cli = find_solidcraft_cli()
     datums = load_layout_datums()
     pvals = {k: v[0] for k, v in resolve_parameter_values(settings).items()}
     has_display = pvals['display_window'] >= 0.5
-    left_parts = ['case_L', 'palm_L', 'cover_case_L', 'cover_palm_L'] + (['display_plate_L'] if has_display else [])
-    right_parts = ['case_R', 'palm_R', 'cover_case_R', 'cover_palm_R'] + (['display_plate_R'] if has_display else [])
-    interf_scope = left_parts if 'L' in halves else right_parts
+    left_parts = ['case_L', 'case_top_L', 'palm_L', 'cover_case_L', 'cover_palm_L'] + (
+        ['display_plate_L'] if has_display else []
+    )
+    right_parts = ['case_R', 'case_top_R', 'palm_R', 'cover_case_R', 'cover_palm_R'] + (
+        ['display_plate_R'] if has_display else []
+    )
+    interf_scope = list(left_parts if 'L' in halves else right_parts)
+    if attach_keycaps:
+        seen_shells = []
+        for k in datums['keys']:
+            _, step_fn, _ = resolve_keycap_profile(k)
+            sh = f'{step_fn[:-5]}_shell'
+            if sh not in seen_shells:
+                seen_shells.append(sh)
+        interf_scope.extend(seen_shells)
     gates = Gates()
 
     mode_label = 'fast post-build' if fast else 'full + live rebuild'
@@ -128,7 +146,11 @@ def check_design(sc_path, settings=None, fast=False):
         sc_basename,
     )
 
-    static_cmds = build_static_inspect_commands(halves=halves, has_display=has_display)
+    static_cmds = build_static_inspect_commands(
+        halves=halves,
+        has_display=has_display,
+        attach_keycaps=attach_keycaps,
+    )
     new_pl = min(100.0, pvals['palm_length'] + 8.0) if pvals['palm_length'] <= 92.0 else pvals['palm_length'] - 8.0
     new_pm = pvals['pinky_margin'] + 4.0 if pvals['pinky_margin'] <= 26.0 else pvals['pinky_margin'] - 4.0
     new_ct = min(4.5, pvals['cover_thickness'] + 0.6) if pvals['cover_thickness'] <= 4.0 else pvals['cover_thickness'] - 0.6
@@ -164,7 +186,7 @@ def check_design(sc_path, settings=None, fast=False):
         ]
     )
 
-    cached = load_cached_build_inspect(sc_path, settings, halves) if fast else None
+    cached = load_cached_build_inspect(sc_path, settings, halves, attach_keycaps=attach_keycaps) if fast else None
     if cached is not None:
         step_results = cached['static_results']
         tl_note = f"{cached.get('command_count', 0)} build steps evaluated cleanly, 0 errors"
@@ -221,18 +243,33 @@ def check_design(sc_path, settings=None, fast=False):
         )
         gates.check(f'body {bname}: single closed B-rep solid', ok, info)
 
-    extra_bodies = [n for n in bodies if n not in allowed_bodies]
+    keycap_body_names = [n for n in bodies if KEYCAP_BODY_RE.match(n)]
+    extra_bodies = [
+        n for n in bodies if n not in allowed_bodies and not (attach_keycaps and KEYCAP_BODY_RE.match(n))
+    ]
     missing_bodies = [n for n in checked_bodies if n not in bodies]
     gates.check(
         'exact body count (no unconsumed helper bodies)',
         len(extra_bodies) == 0 and len(missing_bodies) == 0,
         f'{len(checked_bodies) - len(missing_bodies)}/{len(checked_bodies)} checked bodies'
+        + (f', {len(keycap_body_names)} keycap bodies' if attach_keycaps else '')
         + (f', extra={extra_bodies}' if extra_bodies else ''),
     )
+    if attach_keycaps:
+        kc_closed_ok = len(keycap_body_names) >= 74 and all(
+            bool(bodies[n].get('closed')) and bodies[n].get('kernel', {}).get('shells', 1) == 1
+            for n in keycap_body_names
+        )
+        gates.check(
+            'attached MDA keycap bodies: all closed single-shell B-rep solids',
+            kc_closed_ok,
+            f'{len(keycap_body_names)} keycap B-rep solids (expected >= 74)',
+        )
 
     # 3. Critical dimensions & fits (Left half when present)
-    if 'L' in halves and all(k in bodies for k in ('case_L', 'palm_L', 'cover_case_L', 'cover_palm_L')):
+    if 'L' in halves and all(k in bodies for k in ('case_L', 'case_top_L', 'palm_L', 'cover_case_L', 'cover_palm_L')):
         case_b = bodies['case_L']['bbox']
+        top_b = bodies['case_top_L']['bbox']
         palm_b = bodies['palm_L']['bbox']
         ccov_b = bodies['cover_case_L']['bbox']
         pcov_b = bodies['cover_palm_L']['bbox']
@@ -243,20 +280,31 @@ def check_design(sc_path, settings=None, fast=False):
         exp_shelf_x = max(datums['well_max_x0'] + 40.61 + pvals['key_clearance'], tsd / tnx)
         exp_palm_front_y = datums['lowest_key_y0'] - pvals['palm_length']
         exp_seam_y = datums['openings_min_y0'] - pvals['key_clearance'] - pvals['split_offset']
-        exp_back_y = datums['back_peak_y0'] + pvals['back_margin']
+        exp_back_y = datums['back_peak_y0'] + BACK_PCB_CLEARANCE + pvals['back_margin']
         exp_cov_t = pvals['cover_thickness']
         exp_cov_clr = pvals['cover_clearance']
         exp_rail_top = exp_cov_t + pvals['battery_slot'] + 2.75 + 1.6 + pvals['rail_clearance'] + 1.5
+        htd0 = (
+            0.40
+            + pvals['socket_plate_thickness']
+            + pvals['amoeba_clearance_depth']
+            + pvals['amoeba_pcb_thickness']
+            + 1.2
+        )
+        eff_skin = max(pvals['skin_min'], pvals['top_skin'] - 0.35 * pvals['board_clearance'])
+        exp_rim_skirt = max(eff_skin + 3.4, pvals['top_edge_round'] + 2.4)
 
         gates.check(
             'outer pinky X matches well_min_x0 - clearance - pinky_margin',
-            approx(case_b['min'][0], exp_pinky_x, 0.25) and approx(palm_b['min'][0], exp_pinky_x, 0.25),
-            f"case={case_b['min'][0]:.2f}, palm={palm_b['min'][0]:.2f}, expected={exp_pinky_x:.2f} mm",
+            approx(case_b['min'][0], exp_pinky_x, 0.25)
+            and approx(top_b['min'][0], exp_pinky_x, 0.25)
+            and approx(palm_b['min'][0], exp_pinky_x, 0.25),
+            f"base={case_b['min'][0]:.2f}, top={top_b['min'][0]:.2f}, palm={palm_b['min'][0]:.2f}, expected={exp_pinky_x:.2f} mm",
         )
         gates.check(
             'inner shelf X matches expected shelf wall',
-            approx(case_b['max'][0], exp_shelf_x, 0.25),
-            f"measured={case_b['max'][0]:.2f}, expected={exp_shelf_x:.2f} mm",
+            approx(case_b['max'][0], exp_shelf_x, 0.25) and approx(top_b['max'][0], exp_shelf_x, 0.25),
+            f"base={case_b['max'][0]:.2f}, top={top_b['max'][0]:.2f}, expected={exp_shelf_x:.2f} mm",
         )
         gates.check(
             'palm front Y matches lowest_key_y0 - palm_length',
@@ -264,17 +312,25 @@ def check_design(sc_path, settings=None, fast=False):
             f"measured={palm_b['min'][1]:.2f}, expected={exp_palm_front_y:.2f} mm",
         )
         gates.check(
-            'back wall Y matches back_peak_y0 + back_margin',
-            approx(case_b['max'][1], exp_back_y, 0.6),
-            f"measured={case_b['max'][1]:.2f}, expected={exp_back_y:.2f} mm",
+            'back wall Y matches back_peak_y0 + BACK_PCB_CLEARANCE + back_margin',
+            approx(case_b['max'][1], exp_back_y, 0.6) and approx(top_b['max'][1], exp_back_y, 0.6),
+            f"base={case_b['max'][1]:.2f}, top={top_b['max'][1]:.2f}, expected={exp_back_y:.2f} mm",
         )
         gates.check(
             'case/palm split seam Y matches openings_min_y0 - split_offset',
-            approx(case_b['min'][1], exp_seam_y, 0.15) and approx(palm_b['max'][1], exp_seam_y, 0.15),
-            f"case_min_y={case_b['min'][1]:.2f}, palm_max_y={palm_b['max'][1]:.2f}, expected={exp_seam_y:.2f} mm",
+            approx(case_b['min'][1], exp_seam_y, 0.15)
+            and approx(top_b['min'][1], exp_seam_y, 0.15)
+            and approx(palm_b['max'][1], exp_seam_y, 0.15),
+            f"base_min_y={case_b['min'][1]:.2f}, top_min_y={top_b['min'][1]:.2f}, palm_max_y={palm_b['max'][1]:.2f}, expected={exp_seam_y:.2f} mm",
+        )
+        rim_delta_z = top_b['max'][2] - case_b['max'][2]
+        gates.check(
+            'contoured split keeps tall walls on case_L and slim bezel on case_top_L',
+            case_b['max'][2] >= 50.0 and approx(rim_delta_z, exp_rim_skirt, 2.2),
+            f"base_max_z={case_b['max'][2]:.2f}, top_max_z={top_b['max'][2]:.2f}, bezel_dz={rim_delta_z:.2f} mm (target ~{exp_rim_skirt:.2f} mm)",
         )
         gates.check(
-            'all 4 parts rest flat on Z = 0 desk plane',
+            'all 4 desk-contact parts rest flat on Z = 0 desk plane',
             all(approx(b['min'][2], 0.0, 0.02) for b in (case_b, palm_b, ccov_b, pcov_b)),
             f"z_mins={[round(b['min'][2], 3) for b in (case_b, palm_b, ccov_b, pcov_b)]}",
         )
@@ -349,10 +405,23 @@ def check_design(sc_path, settings=None, fast=False):
             + (f', invalid={bad_parts}' if bad_parts else ''),
         )
 
+        if attach_keycaps:
+            kc_group = 'Keycaps_L' if gname == 'Left Half' else 'Keycaps_R'
+            kcomp = comps_by_name.get(kc_group)
+            kc_children = len(kcomp.get('children', [])) if kcomp else 0
+            kc_ok = kcomp is not None and kcomp.get('parent') == gid and kc_children == len(datums['keys'])
+            gates.check(
+                f'"{gname}": "{kc_group}" sub-assembly holds {len(datums["keys"])} MDA keycap occurrences',
+                kc_ok,
+                f'occurrences={kc_children}/{len(datums["keys"])}',
+            )
+
     bom_rows = bom_data.get('rows', [])
     bom_defs = [r.get('definition', '') for r in bom_rows]
     checked_bom_defs = sorted(d for d in bom_defs if d in checked_bodies)
-    no_phantom_in_bom = 'Left Half' not in bom_defs and 'Right Half' not in bom_defs
+    no_phantom_in_bom = all(
+        ph not in bom_defs for ph in ('Left Half', 'Right Half', 'Keycaps_L', 'Keycaps_R')
+    )
     gates.check(
         'assembly BOM lists every checked part component (phantom groups excluded)',
         checked_bom_defs == sorted(checked_bodies) and no_phantom_in_bom,
@@ -364,7 +433,7 @@ def check_design(sc_path, settings=None, fast=False):
 
     if 'L' in halves:
         holes_by_body = {}
-        for bname in ('case_L', 'palm_L', 'cover_case_L', 'cover_palm_L'):
+        for bname in ('case_L', 'case_top_L', 'palm_L', 'cover_case_L', 'cover_palm_L'):
             holes_by_body[bname] = step_results[idx].get('holes', [])
             idx += 1
 
@@ -396,6 +465,27 @@ def check_design(sc_path, settings=None, fast=False):
                 f'found {len(bolt_hs)} horizontal bolt bores',
             )
 
+        side_m3_clr = [
+            h
+            for h in holes_by_body['case_L']
+            if approx(h.get('diameter', 0), exp_cs_d, 0.12) and abs(h.get('axis', [0, 0, 1])[2]) < 0.2
+        ]
+        side_m3_tab = [
+            h
+            for h in holes_by_body['case_top_L']
+            if approx(h.get('diameter', 0), exp_cs_d, 0.12) and abs(h.get('axis', [0, 0, 1])[2]) < 0.2
+        ]
+        gates.check(
+            f'case_L: 4 horizontal M3 side-mount clearance holes (Ø{exp_cs_d:g} mm)',
+            len(side_m3_clr) >= 4,
+            f'found {len(side_m3_clr)} horizontal M3 clearance holes',
+        )
+        gates.check(
+            f'case_top_L: 4 horizontal M3 vertical-tab through-holes (Ø{exp_cs_d:g} mm) for M3 nuts',
+            len(side_m3_tab) >= 4,
+            f'found {len(side_m3_tab)} horizontal M3 tab holes',
+        )
+
         usb_hs = [
             h
             for h in holes_by_body['case_L']
@@ -419,20 +509,28 @@ def check_design(sc_path, settings=None, fast=False):
         )
         ov_after = interf_after.get('count', len(interf_after.get('interferences', [])))
         recomp_count = int(param_chg.get('recomputed', 0))
+        changed_map = param_chg.get('changed', {})
+        rebuild_errs = param_chg.get('errors', [])
         gates.check(
-            'parametric rebuild (shell, seam, sockets, Amoeba & fillets): closed, 1-shell, 0 interference',
-            all_closed_after and all_single_shell_after and ov_after == 0 and recomp_count >= 150,
-            f'recomputed={recomp_count}, closed={all_closed_after}, single_shell={all_single_shell_after}, overlaps={ov_after}',
+            'parametric rebuild (shell, detachable top, seam, sockets, Amoeba & fillets): closed, 1-shell, 0 interference',
+            all_closed_after
+            and all_single_shell_after
+            and ov_after == 0
+            and not rebuild_errs
+            and len(changed_map) == 9,
+            f'changed={len(changed_map)}/9, recomputed={recomp_count}, errors={len(rebuild_errs)}, closed={all_closed_after}, single_shell={all_single_shell_after}, overlaps={ov_after}',
         )
 
-        if 'L' in halves and 'palm_L' in after_bodies and 'case_L' in after_bodies:
+        if 'L' in halves and all(k in after_bodies for k in ('palm_L', 'case_L', 'case_top_L', 'cover_palm_L')):
             dy_palm = after_bodies['palm_L']['bbox']['min'][1] - bodies['palm_L']['bbox']['min'][1]
             exp_dy_palm = -(new_pl - pvals['palm_length'])
             dx_pinky = after_bodies['case_L']['bbox']['min'][0] - bodies['case_L']['bbox']['min'][0]
+            dx_top_pinky = after_bodies['case_top_L']['bbox']['min'][0] - bodies['case_top_L']['bbox']['min'][0]
             exp_dx_pinky = -(new_pm - pvals['pinky_margin'])
             dz_cov = after_bodies['cover_palm_L']['bbox']['max'][2] - bodies['cover_palm_L']['bbox']['max'][2]
             exp_dz_cov = new_ct - pvals['cover_thickness']
             dy_seam = after_bodies['case_L']['bbox']['min'][1] - bodies['case_L']['bbox']['min'][1]
+            dy_top_seam = after_bodies['case_top_L']['bbox']['min'][1] - bodies['case_top_L']['bbox']['min'][1]
             exp_dy_seam = -(new_so - pvals['split_offset'])
 
             gates.check(
@@ -441,9 +539,9 @@ def check_design(sc_path, settings=None, fast=False):
                 f'delta={dy_palm:+.2f} mm, expected={exp_dy_palm:+.2f} mm',
             )
             gates.check(
-                'parametric rebuild: pinky_margin shifts outer X exactly',
-                approx(dx_pinky, exp_dx_pinky, 0.1),
-                f'delta={dx_pinky:+.2f} mm, expected={exp_dx_pinky:+.2f} mm',
+                'parametric rebuild: pinky_margin shifts base & detachable top X exactly',
+                approx(dx_pinky, exp_dx_pinky, 0.1) and approx(dx_top_pinky, exp_dx_pinky, 0.1),
+                f'base_dx={dx_pinky:+.2f} mm, top_dx={dx_top_pinky:+.2f} mm, expected={exp_dx_pinky:+.2f} mm',
             )
             gates.check(
                 'parametric rebuild: cover_thickness updates cover & key_lift',
@@ -451,9 +549,9 @@ def check_design(sc_path, settings=None, fast=False):
                 f'cover_dz={dz_cov:+.2f} mm, expected={exp_dz_cov:+.2f} mm',
             )
             gates.check(
-                'parametric rebuild: split_offset shifts seam Y exactly',
-                approx(dy_seam, exp_dy_seam, 0.1),
-                f'seam_dy={dy_seam:+.2f} mm, expected={exp_dy_seam:+.2f} mm',
+                'parametric rebuild: split_offset shifts base & detachable top seam Y',
+                approx(dy_seam, exp_dy_seam, 0.1) and approx(dy_top_seam, exp_dy_seam, 0.1),
+                f'base_dy={dy_seam:+.2f} mm, top_dy={dy_top_seam:+.2f} mm, expected={exp_dy_seam:+.2f} mm',
             )
 
     print(
@@ -467,10 +565,15 @@ def check_design(sc_path, settings=None, fast=False):
 def main(argv=None):
     raw_args = list(argv if argv is not None else sys.argv[1:])
     fast = False
+    keycaps_override = None
     args = []
     for a in raw_args:
         if a == '--fast':
             fast = True
+        elif a == '--keycaps':
+            keycaps_override = True
+        elif a == '--no-keycaps':
+            keycaps_override = False
         else:
             args.append(a)
     if not args:
@@ -480,6 +583,8 @@ def main(argv=None):
     if len(args) > 1 and os.path.isfile(args[1]):
         with open(args[1], encoding='utf-8') as f:
             settings = json.load(f)
+    if keycaps_override is not None:
+        settings['_KEYCAPS'] = keycaps_override
     failed = check_design(sc_path, settings, fast=fast)
     sys.exit(1 if failed else 0)
 

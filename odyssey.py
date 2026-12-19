@@ -194,7 +194,7 @@ LAYOUT = {
     'thumb_distance': ('THUMB_DISTANCE', 0.0, (0, 10)),
 }
 KNOWN_SETTINGS = {
-    'output': {'format', 'halves', 'rollback_before_mirror'},
+    'output': {'format', 'halves', 'rollback_before_mirror', 'keycaps'},
     'case': set(CASE) | {'advanced'},
     'layout': set(LAYOUT),
 }
@@ -258,6 +258,9 @@ def load_config(path):
     rb_mirror = cfg.get('output', {}).get('rollback_before_mirror', True)
     if not isinstance(rb_mirror, bool):
         raise BuildError('%s: output.rollback_before_mirror must be true or false' % path)
+    kc_opt = cfg.get('output', {}).get('keycaps', False)
+    if not isinstance(kc_opt, bool):
+        raise BuildError('%s: output.keycaps must be true or false' % path)
     return cfg
 
 
@@ -270,6 +273,12 @@ def output_rollback_mirror(cfg, cli_override=None):
     if cli_override is not None:
         return bool(cli_override)
     return bool(cfg.get('output', {}).get('rollback_before_mirror', True))
+
+
+def output_keycaps(cfg, cli_override=None):
+    if cli_override is not None:
+        return bool(cli_override)
+    return bool(cfg.get('output', {}).get('keycaps', False))
 
 
 
@@ -713,6 +722,7 @@ class Builder:
             run,
             BuildError,
             rollback_before_mirror=output_rollback_mirror(self.cfg, self.args.rollback_mirror),
+            attach_keycaps=output_keycaps(self.cfg, self.args.keycaps),
         )
 
     # ------------------------------------------------ pcb
@@ -796,6 +806,12 @@ def parse_args(argv):
         action=argparse.BooleanOptionalAction,
         default=None,
         help='case: roll SolidCraft timeline back before Mirror Right Half on save (default: enabled)',
+    )
+    build.add_argument(
+        '--keycaps',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='case: attach MDA profile keycap models from components/keycaps/mda/ (default: disabled)',
     )
     check = commands.add_parser(
         'check',

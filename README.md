@@ -9,10 +9,11 @@
 ![Left half, exploded](bin/renders/exploded_L_labelled.png)
 
 Odyssey is a wireless split keyboard with 37 keys per half: 32 in a curved key well and 5 in a thumb cluster. In
-the key well the columns are staggered, curved and tilted towards your hand. Every key takes an MX-style switch in a
-hot-swap socket (no soldering of switches) and has its own RGB LED. Each half runs [ZMK](https://zmk.dev), an
+the key well the columns are staggered, curved and tilted towards your hand. Each half runs [ZMK](https://zmk.dev), an
 open-source keyboard firmware, on a nice!nano controller. It charges through a USB-C port in the back wall and has a
-window for an optional 0.91" OLED display. The case is resin-printed and has a palm rest.
+window for an optional 0.91" OLED display.
+
+This fork replaces the upstream Blender/3MF + custom flex-PCB workflow with a parametric [SolidCraft](https://solidcraft.dev) (`.sc`) case generator designed for FDM 3D printing, featuring a detachable slim keywell top (`case_top`), M3 side-mounted vertical tabs with hex nut pockets, and snap-in sockets for **Amoeba single-switch PCBs** (hand-wired).
 
 3D models of the left half, viewable on GitHub:
 
@@ -23,26 +24,18 @@ window for an optional 0.91" OLED display. The case is resin-printed and has a p
 
 Quantities are for the whole keyboard, both halves together. "Open" marks a detail that isn't settled yet.
 
-### Boards to order
-
-Each half has three boards: the key-well board, the thumb board and the controller board. The left and right boards
-differ, so you order six designs. See [Order the boards](#order-the-boards).
-
-| Board                            | Qty    | Carries                      | File                                                           |
-| -------------------------------- | ------ | ---------------------------- | -------------------------------------------------------------- |
-| Key-well board, left and right   | 1 each | the 32 key-well keys         | `bin/pcb/well_L_gerbers.zip`, `well_R_gerbers.zip`             |
-| Thumb board, left and right      | 1 each | the 5 thumb keys             | `bin/pcb/thumbs_L_gerbers.zip`, `thumbs_R_gerbers.zip`         |
-| Controller board, left and right | 1 each | nice!nano, power, connectors | `bin/pcb/controller_L_gerbers.zip`, `controller_R_gerbers.zip` |
-
 ### Parts to print
 
-| Part                                | Qty                  | File                                                  |
+Build the parametric SolidCraft design with `python -m odyssey build case` (add `--keycaps` to attach MDA keycap models) and export STLs/3MFs from SolidCraft:
+
+| Part                                | Qty                  | Description                                           |
 | ----------------------------------- | -------------------- | ----------------------------------------------------- |
-| Case                                | 1 per half           | `bin/case/case_L.3mf`, `case_R.3mf`                   |
-| Palm rest                           | 1 per half           | `bin/case/palm_L.3mf`, `palm_R.3mf`                   |
-| Case cover                          | 1 per half           | `bin/case/cover_case_L.3mf`, `cover_case_R.3mf`       |
-| Palm-rest cover                     | 1 per half           | `bin/case/cover_palm_L.3mf`, `cover_palm_R.3mf`       |
-| Logo plate (instead of the display) | 1 per half, optional | `bin/case/display_plate_L.3mf`, `display_plate_R.3mf` |
+| `case_top_L` / `case_top_R`         | 1 per half           | Detachable slim keywell + thumb-cluster top bezel     |
+| `case_L` / `case_R`                 | 1 per half           | Bottom case walls, USB-C/switch cutouts, seam & tabs  |
+| `palm_L` / `palm_R`                 | 1 per half           | Palm rest                                             |
+| `cover_case_L` / `cover_case_R`     | 1 per half           | Case bottom cover with controller slide rails         |
+| `cover_palm_L` / `cover_palm_R`     | 1 per half           | Palm-rest bottom cover                                |
+| `display_plate_L` / `display_plate_R` | 1 per half, optional | Logo plate (instead of the 0.91" OLED display)      |
 
 ### Bill of materials
 

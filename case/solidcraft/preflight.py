@@ -357,6 +357,7 @@ def run_stage_case(
     run_fn,
     err_cls,
     rollback_before_mirror=True,
+    attach_keycaps=False,
 ):
     """Generate timestamped `bin/case/odyssey_case_YYYYMMDD_HHMMSS.sc` and run all SolidCraft verification gates."""
     work = make_folder_fn(work_root, 'case')
@@ -368,6 +369,7 @@ def run_stage_case(
         _HALVES=list(halves),
         _WORKDIR=work,
         _ROLLBACK_MIRROR=bool(rollback_before_mirror),
+        _KEYCAPS=bool(attach_keycaps),
     )
     settings_path = os.path.join(work, 'settings.json')
     with open(settings_path, 'w', encoding='utf-8') as f:
@@ -375,7 +377,10 @@ def run_stage_case(
 
     say_fn('  SolidCraft parametric generator (log %s)' % os.path.relpath(log))
     gen_script = os.path.join('case', 'solidcraft', 'generator.py')
-    run_fn(builder.heavy([builder.py, gen_script, target, settings_path]), log, 1200, builder.env, echo='[case')
+    gen_cmd = [builder.py, gen_script, target, settings_path]
+    if attach_keycaps:
+        gen_cmd.append('--keycaps')
+    run_fn(builder.heavy(gen_cmd), log, 1200, builder.env, echo='[case')
     sc_path = resolve_latest_sc_path(work_root, out_dir=builder.out)
     say_written_fn(sc_path)
 
