@@ -3820,6 +3820,67 @@ def build_solidcraft_commands(settings=None, halves=('L', 'R'), rollback_before_
         ]
     )
 
+    # Round the two exposed creases at the matrix-to-thumb transition after the
+    # socket cuts, so the blends use the finished bridge edges.
+    for name, (x, y, z_above_lift), radius in (
+        ('BlendMatrixThumbBridge', (38.944, -4.718, 40.5104), '0.65 mm'),
+        ('BlendThumbBridgeFoot', (31.363, -8.716, 37.9464), '1.2 mm'),
+    ):
+        cmds.append(
+            {
+                'command': 'solid.fillet',
+                'params': {
+                    'body': 'case_top_L',
+                    'edges': [[x, y, round(z_above_lift + kl0, 3)]],
+                    'radius': radius,
+                    'tangent_chain': False,
+                    'name': name,
+                },
+            }
+        )
+
+    # Close the opening in the C1/C2 step at R0 with a web below the
+    # angled socket pocket. The sketch plane follows the well's key lift.
+    cmds.extend(
+        [
+            {
+                'command': 'sketch.create',
+                'params': {
+                    'plane': {
+                        'origin': ['-37.6 mm', '0 mm', 'key_lift'],
+                        'x_dir': [0, 1, 0],
+                        'y_dir': [0, 0, 1],
+                    },
+                    'name': 'C1C2R0WebSk',
+                },
+            },
+            {
+                'command': 'sketch.line',
+                'params': {
+                    'points': [
+                        ['67.5 mm', '16 mm'],
+                        ['74 mm', '20.5 mm'],
+                        ['74 mm', '32.01 mm'],
+                        ['67.5 mm', '27.07 mm'],
+                    ],
+                    'closed': True,
+                },
+            },
+            {'command': 'sketch.finish', 'params': {}},
+            {
+                'command': 'solid.extrude',
+                'params': {
+                    'sketch': 'C1C2R0WebSk',
+                    'distance': '1.7 mm',
+                    'operation': 'join',
+                    'targets': ['case_top_L'],
+                    'name': 'CloseC1C2R0Gap',
+                },
+            },
+            {'command': 'browser.visibility', 'params': {'items': ['C1C2R0WebSk'], 'visible': False}},
+        ]
+    )
+
     # 12. Organize Left Half components (and optional MDA keycaps) BEFORE mirroring Right Half so rolling the timeline
     # marker back before `SymmetryPlane` keeps all Left Half parts & keycaps cleanly isolated inside `Left Half`.
     want_l = 'L' in halves
